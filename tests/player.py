@@ -36,12 +36,25 @@ class Player(unittest.TestCase):
             self.assertEqual(page.evaluate("mode"), "local")
             groups = {
                 "Rust": ["rust", "forge"],
-                "Zig": ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast"],
+                "Zig": [
+                    "zig",
+                    "wave",
+                    "bidir",
+                    "zig_fast",
+                    "wave_fast",
+                    "bidir_fast",
+                    "zig_vec",
+                    "zig_vec_fast",
+                ],
                 "Rattle": ["rattle"],
-                "C++": ["cpp", "cpp_pgo"],
-                "ASM": ["asm"],
+                "C++": ["cpp", "cpp_pgo", "cpp_bits"],
+                "ASM": ["asm", "asm_simd"],
             }
             samples = page.evaluate("race.samples_ns")
+            self.assertCountEqual(
+                samples, [k for keys in groups.values() for k in keys]
+            )
+            self.assertEqual(page.evaluate("[buildCount, rounds]"), [16, 16])
             medians = {key: statistics.median(ns) / 1e6 for key, ns in samples.items()}
             winners = {
                 name: min(keys, key=medians.get) for name, keys in groups.items()
@@ -59,10 +72,18 @@ class Player(unittest.TestCase):
                 self.assertAlmostEqual(finish, 504 * ms / slowest, delta=0.5)
 
             # A different winner must change both the animation and lane order.
-            for key in ("zig", "wave_fast", "bidir", "forge", "cpp_pgo"):
+            backward = {
+                "wave",
+                "wave_fast",
+                "zig_vec",
+                "zig_vec_fast",
+                "asm_simd",
+                "cpp_bits",
+            }
+            for key in samples:
                 result = page.evaluate(
                     """key => {
-                    const samples = {...race.samples_ns, [key]: Array(12).fill(10000000)};
+                    const samples = {...race.samples_ns, [key]: Array(rounds).fill(10000000)};
                     const lane = finalists(samples).at(-1);
                     board(lane, lane.finish / 2, false);
                     board(lane, lane.finish, true);
@@ -71,7 +92,7 @@ class Player(unittest.TestCase):
                     key,
                 )
                 self.assertEqual(
-                    result, [key, key.startswith("wave"), key.startswith("bidir")]
+                    result, [key, key in backward, key.startswith("bidir")]
                 )
             self.assertEqual(page.evaluate("twoWay.meet"), 52)
             self.assertEqual(page.evaluate("twoWay.trace.length"), 54)
