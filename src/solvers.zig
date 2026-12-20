@@ -79,3 +79,80 @@ export fn zig_wave(graph: Graph, masks: Masks, start: u8, goal: u8, path: Path) 
     }
     return len;
 }
+
+const Side = struct {
+    queue: [N]u8 = undefined,
+    // The start side stores parents. The goal side stores distances so
+    // reconstruction can choose ties in the original forward neighbor order.
+    label: [N]u8 = [_]u8{255} ** N,
+    head: usize = 0,
+    tail: usize = 1,
+    depth: u8 = 0,
+
+    fn init(cell: u8, value: u8) Side {
+        var side = Side{};
+        side.queue[0] = cell;
+        side.label[cell] = value;
+        return side;
+    }
+
+    fn size(self: *const Side) usize {
+        return self.tail - self.head;
+    }
+
+    fn expand(self: *Side, graph: Graph, comptime from_start: bool) void {
+        self.depth += 1;
+        const end = self.tail;
+        while (self.head < end) : (self.head += 1) {
+            const u = self.queue[self.head];
+            for (graph[u]) |v| {
+                if (v == 255) break;
+                if (self.label[v] != 255) continue;
+                self.label[v] = if (from_start) u else self.depth;
+                self.queue[self.tail] = v;
+                self.tail += 1;
+            }
+        }
+    }
+};
+
+export fn zig_bidir(graph: Graph, _: Masks, start: u8, goal: u8, path: Path) usize {
+    var front = Side.init(start, start);
+    var back = Side.init(goal, 0);
+    while (front.size() != 0 and back.size() != 0) {
+        // The first intersection in forward FIFO order has the earliest
+        // shortest prefix, even when the last expansion was from the goal.
+        for (front.queue[front.head..front.tail]) |meet| {
+            if (back.label[meet] == 255) continue;
+            var u = meet;
+            var i: usize = front.depth;
+            path[i] = u;
+            while (i != 0) {
+                u = front.label[u];
+                i -= 1;
+                path[i] = u;
+            }
+            u = meet;
+            i = front.depth;
+            while (u != goal) {
+                const next = back.label[u] - 1;
+                for (graph[u]) |v| {
+                    if (v == 255) break;
+                    if (back.label[v] == next) {
+                        i += 1;
+                        path[i] = v;
+                        u = v;
+                        break;
+                    }
+                }
+            }
+            return i + 1;
+        }
+        if (front.size() <= back.size()) {
+            front.expand(graph, true);
+        } else {
+            back.expand(graph, false);
+        }
+    }
+    return 0;
+}

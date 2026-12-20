@@ -15,7 +15,21 @@ FORGE = "0.2.3"
 RATTLE = "3237c14-1"
 TOOLCHAIN = "1.100.1"
 TARGET = "x86_64-unknown-linux-musl"
-LANES = ("rust", "forge", "rattle", "zig", "wave", "asm")
+CLANG = "clang++-18"
+PROFDATA = "llvm-profdata-18"
+# The object file controls the build mode, and the symbol selects the search.
+NATIVE = {
+    "zig": ("safe.o", "zig_fifo"),
+    "wave": ("safe.o", "zig_wave"),
+    "bidir": ("safe.o", "zig_bidir"),
+    "zig_fast": ("fast.o", "zig_fifo"),
+    "wave_fast": ("fast.o", "zig_wave"),
+    "bidir_fast": ("fast.o", "zig_bidir"),
+    "asm": ("asm.o", "asm_fifo"),
+    "cpp": ("cpp.o", "cpp_fifo"),
+    "cpp_pgo": ("pgo.o", "cpp_fifo"),
+}
+LANES = ("rust", "forge", "rattle", *NATIVE)
 ASM = Path("src/fifo_x86_64.S")
 BATCH = 250_000
 ROUNDS = 12
@@ -23,7 +37,7 @@ WARMUPS = 2
 
 
 def race_source(name):
-    kernel = "native_entry" if name in ("zig", "wave", "asm") else "fifo"
+    kernel = "native_entry" if name in NATIVE else "fifo"
     return (
         Path("src/race.rs").read_bytes() + b"\n" + Path(f"src/{kernel}.rs").read_bytes()
     )
@@ -118,6 +132,58 @@ def sandbox(cpu, mounts, *args, stdin=""):
     )
 
 
+def build_cpp(d):
+    flags = [
+        CLANG,
+        "-std=c++20",
+        "-O3",
+        "-fPIC",
+        "-fno-exceptions",
+        "-fno-rtti",
+        "src/fifo.cpp",
+    ]
+    run(*flags, "-c", "-o", d / "cpp.o")
+    run(*flags, "-fprofile-instr-generate", "src/train.cpp", "-o", d / "train")
+
+    # Use every pair once, including identity paths. Keep the
+    # instrumented executable and its profile out of the timed processes.
+    expected, check, _ = fixture()
+    raw, profile = d / "train.profraw", d / "train.profdata"
+    routes = subprocess.check_output(
+        [d / "train"],
+        input=bytes(map(int, check.split()[1:])),
+        env={**os.environ, "LLVM_PROFILE_FILE": str(raw)},
+        timeout=30,
+    )
+    if routes != b"".join(bytes([len(path), *path]) for path in expected):
+        raise ValueError("C++ training routes do not match the oracle")
+    run(PROFDATA, "merge", raw, "-o", profile)
+    run(
+        *flags,
+        f"-fprofile-instr-use={profile}",
+        "-Werror=profile-instr-out-of-date",
+        "-Werror=profile-instr-unprofiled",
+        "-c",
+        "-o",
+        d / "pgo.o",
+    )
+
+
+def source_digest():
+    files = (
+        "eval.py",
+        "src/race.rs",
+        "src/fifo.rs",
+        "src/native_entry.rs",
+        "src/fifo_x86_64.S",
+        "src/solvers.zig",
+        "src/fifo.cpp",
+        "src/train.cpp",
+        "maze.txt",
+    )
+    return hashlib.sha256(b"\0".join(Path(f).read_bytes() for f in files)).hexdigest()
+
+
 def build(d, cpu):
     src = d / "race.rt"
     src.write_bytes(race_source("rust"))
@@ -193,19 +259,21 @@ def build(d, cpu):
     )
     if (out / "rattle").is_symlink() or not (out / "rattle").is_file():
         raise ValueError("expected a regular Rattle executable")
-    run(
-        "python-zig",
-        "build-obj",
-        "src/solvers.zig",
-        "-O",
-        "ReleaseSafe",
-        "-target",
-        "x86_64-linux-musl",
-        "-mcpu=baseline",
-        "-fPIC",
-        "-fcompiler-rt",
-        f"-femit-bin={d}/solvers.o",
-    )
+    build_cpp(d)
+    for mode, obj in (("ReleaseSafe", "safe.o"), ("ReleaseFast", "fast.o")):
+        run(
+            "python-zig",
+            "build-obj",
+            "src/solvers.zig",
+            "-O",
+            mode,
+            "-target",
+            "x86_64-linux-musl",
+            "-mcpu=baseline",
+            "-fPIC",
+            "-fcompiler-rt",
+            f"-femit-bin={d / obj}",
+        )
     run(
         "python-zig",
         "cc",
@@ -217,20 +285,20 @@ def build(d, cpu):
         "-o",
         d / "asm.o",
     )
-    for lane, obj, cfg in (
-        ("zig", "solvers.o", []),
-        ("wave", "solvers.o", ["--cfg", "wave"]),
-        ("asm", "asm.o", ["--cfg", "asm_fifo"]),
-    ):
-        run(*rustc, native_src, *cfg, "-C", f"link-arg={d / obj}", "-o", d / lane)
-    return {
-        "rust": d / "rust",
-        "forge": d / "forge-bin",
-        "rattle": out / "rattle",
-        "zig": d / "zig",
-        "wave": d / "wave",
-        "asm": d / "asm",
-    }
+    binaries = {"rust": d / "rust", "forge": d / "forge-bin", "rattle": out / "rattle"}
+    for lane, (obj, symbol) in NATIVE.items():
+        run(
+            *rustc,
+            native_src,
+            "--cfg",
+            symbol,
+            "-C",
+            f"link-arg={d / obj}",
+            "-o",
+            d / lane,
+        )
+        binaries[lane] = d / lane
+    return binaries
 
 
 def check_routes(name, stdout, expected):
@@ -258,12 +326,11 @@ def measure(execute):
         check_routes(name, execute(name, check), expected)
         print(f"{name} passed all {len(expected)} routes", flush=True)
     samples = {name: [] for name in LANES}
-    # Pair each rotation with its reverse. Every solver runs twice in each slot.
+    # Balanced Latin square. Every entry occupies each slot once and
+    # immediately follows each other entry once across the measured rounds.
+    offsets = [i // 2 if i % 2 == 0 else -(i + 1) // 2 for i in range(len(LANES))]
     for step in range(-WARMUPS, ROUNDS):
-        shift = (step // 2) % len(LANES)
-        order = LANES[shift:] + LANES[:shift]
-        if step % 2:
-            order = order[::-1]
+        order = [LANES[(step + offset) % len(LANES)] for offset in offsets]
         for name in order:
             ns = parse_sample(execute(name, timed))
             if step >= 0:
@@ -289,6 +356,8 @@ def main():
         "rattle": RATTLE,
         "rattle_proofs": False,
         "zig": output("python-zig", "version"),
+        "clang": output(CLANG, "--version").splitlines()[0],
+        "source_sha256": source_digest(),
         "asm_source_sha256": hashlib.sha256(ASM.read_bytes()).hexdigest(),
         "fifo_source_sha256": hashlib.sha256(race_source("rust")).hexdigest(),
     }

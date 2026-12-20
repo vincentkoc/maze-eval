@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 
 from bench import publish
-from eval import LANES, ROUNDS
+from eval import ROUNDS
+
+LANES = ("rust", "forge", "rattle", "zig", "wave", "asm")
 
 
 class Race(unittest.TestCase):
