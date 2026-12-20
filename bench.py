@@ -1,13 +1,13 @@
 """Run the native race and publish the raw samples and replay data together."""
 
+import argparse
+import hashlib
 import json
-import os
 import platform
 import statistics
 import subprocess
+import sys
 from pathlib import Path
-
-LANES = ("rust", "zig", "wave")
 
 
 def output(*args):
@@ -24,31 +24,64 @@ def cpu_model():
     return platform.machine()
 
 
-def main():
-    platform_info = {
-        "cpu": cpu_model(),
-        "os": platform.system(),
-        "arch": platform.machine(),
-        "rust": output(os.environ.get("RUSTC", "rustc"), "--version"),
-        "zig": output(os.environ.get("ZIG", "zig"), "version"),
-    }
-    first, *raw = output("./build/race").splitlines()
-    data = json.loads(first)
-    data["maze"] = Path("maze.txt").read_text().split()
-    data["machine"] = platform_info
-    samples = {name: [] for name in LANES}
-    for line in raw:
-        name, value = line.split()
-        samples[name].append(int(value))
-    for name, timings in samples.items():
-        if len(timings) != 12 or min(timings) <= 0:
-            raise ValueError(f"invalid sample set for {name}")
-        print(f"{name:5} {statistics.median(timings) / 1e6:8.3f} ms")
-    data["samples_ns"] = samples
-    js = "const race = " + json.dumps(data, separators=(",", ":")) + ";\n"
-    Path("build/results.js").write_text(js)
-    Path("build/results.js").replace("results.js")
+def publish(record):
+    from eval import BATCH, LANES, ROUNDS, WARMUPS, race_source
+
+    samples = record["samples_ns"]
+    if (
+        set(samples) != set(LANES)
+        or record["solves_per_batch"] != BATCH
+        or record["warmups"] != WARMUPS
+        or record["machine"]["fifo_source_sha256"]
+        != hashlib.sha256(race_source("rust")).hexdigest()
+    ):
+        raise ValueError("result does not match the complete race")
+    for lane in LANES:
+        values = samples[lane]
+        if len(values) != ROUNDS or not all(type(v) is int and v > 0 for v in values):
+            raise ValueError(f"invalid sample set for {lane}")
+        print(f"{lane:8} {statistics.median(values) / 1e6:8.3f} ms")
+
+    # The player's drawing comes from the verified board and search traces.
+    # Replace all metadata and samples as one unit so no older score survives.
+    target = Path("results.js")
+    previous = json.loads(
+        target.read_text().removeprefix("const race = ").strip().removesuffix(";")
+    )
+    if previous["maze"] != Path("maze.txt").read_text().split():
+        raise ValueError("board has changed")
+    data = {key: previous[key] for key in ("maze", "trace", "reverse", "path")}
+    for key in (
+        "machine",
+        "samples_ns",
+        "solves_per_batch",
+        "warmups",
+        "run",
+        "commit",
+    ):
+        if key in record:
+            data[key] = record[key]
+    Path("build").mkdir(exist_ok=True)
+    temp = Path("build/results.js")
+    temp.write_text("const race = " + json.dumps(data, separators=(",", ":")) + ";\n")
+    temp.replace(target)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--record", type=Path, help="Import a complete MAZE_RESULT JSON object"
+    )
+    args = parser.parse_args()
+    if args.record:
+        publish(json.loads(args.record.read_text()))
+    else:
+        result = output(sys.executable, "eval.py")
+        rows = [
+            line.removeprefix("MAZE_RESULT=")
+            for line in result.splitlines()
+            if line.startswith("MAZE_RESULT=")
+        ]
+        if len(rows) != 1:
+            raise ValueError("expected one complete native measurement")
+        publish(json.loads(rows[0]))

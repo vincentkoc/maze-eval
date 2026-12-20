@@ -10,7 +10,7 @@ ZIG_LINK = -fno-compiler-rt
 endif
 
 .PHONY: bench check video
-bench: build/race
+bench:
 	python3 bench.py
 
 check: build/race

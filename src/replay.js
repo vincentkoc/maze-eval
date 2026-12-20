@@ -1,13 +1,13 @@
 "use strict";
 
-// Screen time from the 60 Hz clip, independent of the machine that opens it.
+// Compress the source clip’s 14.5 seconds to 12.5 without changing the ratios.
 const FPS = 60;
-const FRAMES = 870;
-const SLOWEST = 584;
+const FRAMES = 750;
+const SLOWEST = 504;
 const reference = [
-  { name: "Rust", mark: "rust", ms: 166.1, finish: 584, note: "100% bounds-checked" },
-  { name: "Forge 0.3.0", mark: "forge", ms: 63.6, finish: 224, note: "100% bounds-checked" },
-  { name: "Rattle", mark: "rattle", ms: 59.4, finish: 209, note: "0% bounds-checked" },
+  { name: "Rust", mark: "rust", ms: 166.1, finish: SLOWEST, note: "100% bounds-checked" },
+  { name: "Forge 0.3.0", mark: "forge", ms: 63.6, finish: Math.round(224 * SLOWEST / 584), note: "100% bounds-checked" },
+  { name: "Rattle", mark: "rattle", ms: 59.4, finish: Math.round(209 * SLOWEST / 584), note: "0% bounds-checked" },
 ];
 
 function median(values) {
@@ -16,9 +16,11 @@ function median(values) {
 }
 
 const local = [
-  { name: "Rust", mark: "rust", key: "rust", note: "FIFO · fixed buffers" },
-  { name: "Zig", mark: "zig", key: "zig", note: "FIFO · fixed buffers" },
-  { name: "Zig Wave", mark: "zig", key: "wave", note: "u128 · reverse BFS", reverse: true },
+  { name: "Rust", mark: "rust", key: "rust", note: race.machine.rustc.split(" ")[1] },
+  { name: "Forge", mark: "forge", key: "forge", note: race.machine.forge },
+  { name: "Rattle", mark: "rattle", key: "rattle", note: race.machine.rattle.split("-")[0] },
+  { name: "Zig", mark: "zig", key: "zig", note: race.machine.zig },
+  { name: "Zig Wave", mark: "zig", key: "wave", note: race.machine.zig, reverse: true },
 ];
 for (const lane of local) lane.ms = median(race.samples_ns[lane.key]);
 const slowestMs = Math.max(...local.map(lane => lane.ms));
@@ -107,13 +109,13 @@ function mark(type, x) {
 }
 
 function header(lane) {
-  const widths = { Rust: 89, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, "Zig Wave": 186 };
+  const widths = { Rust: 89, Forge: 116, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, "Zig Wave": 186 };
   const w = widths[lane.name];
   const icon = lane.mark === "rust" ? 45 : 55;
   const left = -(w + icon + 12) / 2;
   mark(lane.mark, left + icon / 2);
   text(lane.name, -left, 82, 43, 850, ink, "right", w);
-  if (lane.mark === "forge") {
+  if (!lane.key && lane.mark === "forge") {
     ctx.beginPath();
     ctx.roundRect(68, 31, 79, 22, 11);
     ctx.fillStyle = "#fff3e9";
@@ -123,8 +125,13 @@ function header(lane) {
     ctx.stroke();
     text("upcoming", 107, 43, 12.5, 700, "#ac3513", "center", 63);
   }
+  if (lane.key) {
+    text(lane.note + (lane.reverse ? "  ·  u128" : "  ·  FIFO"), 0, 141, 21, 550,
+         lane.reverse ? "#ac3513" : "#216451");
+    return;
+  }
   text(lane.note, 0, 129, 18, 500, lane.mark === "rattle" ? "#706d68" : "#216451",
-       "center", lane.mark === "rattle" ? 171 : lane.key ? null : 191);
+       "center", lane.mark === "rattle" ? 171 : 191);
 }
 
 // Coordinates are centered on each board. Outside points are the two portals.
@@ -145,7 +152,7 @@ for (const [u, dirs] of race.maze.entries()) {
   if (u >= 88 && u !== 93) wall(x - 17, y + 17, 34, 0);
 }
 
-function board(lane, frame, slow) {
+function board(lane, frame, highlight) {
   ctx.strokeStyle = ink;
   ctx.lineWidth = 9.4;
   ctx.stroke(walls);
@@ -173,8 +180,9 @@ function board(lane, frame, slow) {
   segment(point(reverse ? race.path[0] : race.path.at(-1)), target, race.path.length + 1);
   ctx.globalAlpha = 1;
   circle(...start, 6.5, red);
+  const labelY = lane.key ? 571 : 540;
   if (!done) {
-    text(`${count} / 99 cells`, -187, 540, 20, 500, "#525252", "left");
+    text(`${count} / 99 cells`, -187, labelY, lane.key ? 25 : 20, 500, "#525252", "left");
     return;
   }
   ctx.globalAlpha = fade;
@@ -187,9 +195,9 @@ function board(lane, frame, slow) {
   line([x - 4, y], [x - 1, y + 3], 2.2, "white");
   line([x - 1, y + 3], [x + 4.5, y - 4], 2.2, "white");
   ctx.globalAlpha = clamp((frame - finish) / 15);
-  text(`${race.path.length - 1} moves`, -187, 540, 20, 600, ink, "left", 91);
+  text(`${race.path.length - 1} moves`, -187, labelY, lane.key ? 25 : 20, 600, ink, "left", lane.key ? 115 : 91);
   const score = lane.ms.toFixed(1);
-  text(score + " ms", 187, 541, 30, 800, slow ? ink : darkRed, "right", score.length * 17 + 29);
+  text(score + " ms", 187, labelY + 1, lane.key ? 37 : 30, 800, highlight ? darkRed : ink, "right", (score.length * 17 + 29) * (lane.key ? 1.28 : 1));
   ctx.globalAlpha = 1;
 }
 
@@ -198,23 +206,38 @@ function draw(frame, mode) {
   const lanes = original ? reference : local;
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, 1280, 720);
-  for (const x of [433.33, 846.67]) {
-    ctx.font = "20px Georgia, serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#737373";
-    ctx.fillText("VS", x, 81);
-  }
+  const pitch = original ? 1240 / 3 : 250;
+  const best = Math.min(...lanes.map(l => l.ms));
   lanes.forEach((lane, i) => {
+    const cx = 640 + (i - (lanes.length - 1) / 2) * pitch;
+    if (i > 0) {
+      ctx.font = original ? "20px Georgia, serif" : "15px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#777";
+      ctx.fillText("VS", cx - pitch / 2, original ? 81 : 107);
+    }
     ctx.save();
-    ctx.translate(640 + (i - 1) * 1240 / 3, 0);
+    ctx.translate(cx, original ? 0 : 45);
+    if (!original) ctx.scale(0.76, 0.76);
     header(lane);
-    board(lane, frame, lane.finish === SLOWEST);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(cx, original ? 0 : 120);
+    if (!original) ctx.scale(0.605, 0.605);
+    board(lane, frame, original ? lane.finish !== SLOWEST : lane.ms === best);
     ctx.restore();
   });
+  const complete = frame >= SLOWEST + 44;
   const replay = "BFS replay   •   Speed scaled to 250,000 solves";
   const summary = "250,000 solves   •   Median of 12 runs   •   O3   •   Rattle proofs off";
-  const localNote = `${race.machine.cpu}   •   250,000 solves   •   Median of 12 runs`;
-  const caption = frame < 648 ? replay : original ? summary : localNote;
-  text(caption, 640, 638, 23, 500, "#525252", "center",
-       caption === replay ? 501 : original ? 690 : null);
+  if (original) {
+    text(complete ? summary : replay, 640, 630, 23, 500, "#525252", "center", complete ? 690 : 501);
+  } else {
+    const cpu = race.machine.cpu.replace(/ \d+-Core Processor$/, "");
+    text(complete ? "250,000 solves   •   Median of 12 runs   •   Rattle proofs off" : replay,
+         640, 565, 23, 550, "#333");
+    text(cpu + "   •   One Linux CPU   •   Four FIFO searches and one bitset search",
+         640, 607, 17, 500, "#666");
+  }
+  text("@vincent_koc", 640, 685, 16, 550, "#747474");
 }

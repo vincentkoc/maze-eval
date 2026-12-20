@@ -1,63 +1,53 @@
 # maze-eval
 
-One 11 × 9 maze, 250,000 solves per batch. Can a single 128-bit integer beat a queue?
+**Rust, Forge, Rattle and Zig, side by side.** Five solvers race through the same 99 cells on one Linux CPU. The fifth entry, Zig Wave, trades the queue for a 128-bit set.
 
-[![Reconstruction of the Rust, Forge and Rattle race](media/replay.gif)](media/reference.mp4)
+[![Five BFS solvers on the same maze, with a shared clock](media/replay.gif)](media/local.mp4)
 
-**[Original replay](media/reference.mp4) · [Local Rust vs Zig race](media/local.mp4) · [Source clip](https://x.com/zeroxtlt/status/2134586321960153351)**
+[Watch the race in 1080p60](media/local.mp4) · [Repository](https://github.com/vincentkoc/maze-eval) · [Benchmark source](https://github.com/bebuu-998/rust-vs-rattle-bfs/blob/7fef319f7d9d82693632bd0fcb27a8f12253281c/race.sh) · [Original X post](https://x.com/zeroxtlt/status/2134586321960153351)
 
-Open `index.html` from a local copy of this repo. Switch races, scrub the timeline or click the board to pause. With the page focused, use Space to play and the arrow keys to step through frames. Expand **Scores and route** for every cell on the winning path. The player works offline.
+## Who won?
 
-## What the clip shows
+**Rattle took 68.9 ms for 250,000 solves** on an AMD EPYC 7763. Zig Wave came second. All five entries passed every one of the 9,801 start and exit combinations.
 
-The first replay reconstructs [@zeroxtlt’s video](https://x.com/zeroxtlt/status/2134586321960153351). It uses the displayed scores and bounds-check labels, the observed finish frames and a new drawing of the board. The scores belong to that video. We did not run Forge or Rattle here.
+| Entry | Version | Search | Median per batch | Range across 12 batches |
+| --- | --- | --- | ---: | ---: |
+| Rattle | 3237c14-1 | FIFO | **68.9 ms** | 67.7–73.2 ms |
+| Zig Wave | 0.15.2 | Reverse bitset | 77.5 ms | 76.3–82.5 ms |
+| Forge | 0.2.3 | FIFO | 82.4 ms | 80.9–88.5 ms |
+| Rust | 1.100.1 | FIFO | 87.5 ms | 85.4–125.2 ms |
+| Zig | 0.15.2 | FIFO | 88.6 ms | 85.8–90.2 ms |
 
-| Lane | Time shown | Finish frame at 60 fps |
-| --- | ---: | ---: |
-| Rust | 166.1 ms | 584 |
-| Forge 0.3.0 | 63.6 ms | 224 |
-| Rattle | 59.4 ms | 209 |
+All 60 samples come from [one native x86-64 Linux run](https://github.com/vincentkoc/maze-eval/actions/runs/50629637374) at [`3cd9257`](https://github.com/vincentkoc/maze-eval/tree/3cd9257acd7d5f9225604874467aefdfbe0f36c5). [Raw samples and route](results.js) include the slowest Rust batch. This is one small, repeated input on a hosted runner. Treat close finishes accordingly.
 
-The maze and neighbor order come from [bebuu-998’s benchmark](https://github.com/bebuu-998/rust-vs-rattle-bfs/blob/7fef319f7d9d82693632bd0fcb27a8f12253281c/race.sh). Its comments report a separate run. Each token in [maze.txt](maze.txt) gives a cell’s open corridors in traversal order. Cell 0 is the top left. The queue pops 98 of 99 cells before the race ends, including the exit. The route takes 30 moves.
+## What the clock measures
 
-```text
- 5 →  6 →  7 → 18 → 19 → 20 → 31 → 30 → 29 → 28 → 39
-   → 40 → 41 → 52 → 63 → 74 → 73 → 84 → 95 → 94 → 83
-   → 82 → 81 → 70 → 69 → 80 → 79 → 90 → 91 → 92 → 93
-```
+Each program reads the same maze and neighbor order. The runner pins all five to one logical CPU and runs one at a time, rotating and reversing the order. Each gets two warmups and twelve measured batches. The movie shows the five medians on a common timeline.
 
-## What we measured
+- **Rust, Forge and Rattle** compile identical bytes from the [timer](src/race.rs) and [FIFO solver](src/fifo.rs). Forge is a Rust compiler backend. We select it directly. The [unofficial Rattle build](https://github.com/oh-meh/rattle-unofficial-build/releases/tag/3237c14-1) runs with proofs off. All three use optimization level 3.
+- **Zig** implements the same fixed queue in [ReleaseSafe](src/solvers.zig). Both Zig entries use the Rust timer and [a small C ABI bridge](src/zig_entry.rs). That call is included in the timing.
+- **Zig Wave** starts at the exit and expands a bitset one layer at a time. It then walks forward, choosing the first neighbor one step closer to the exit. That preserves FIFO tie order. Its result includes an algorithm change.
 
-On one Apple M5 Max, using Rust 1.96.0 and Zig 0.15.2, **Zig Wave took 38.4 ms** for a batch, about 154 ns per solve. Rust won the direct queue comparison. Changing how the search represents the maze made the bigger difference on this run.
+The timer includes clearing the output, searching, rebuilding the path and checking all 31 cells on every solve. Parsing, building direction masks, container startup, compilation and drawing happen outside the timer.
 
-| Solver | Work per solve | Median of 12 batches |
-| --- | --- | ---: |
-| Rust FIFO | Fixed queue and parent array | 46.2 ms |
-| Zig FIFO | Same queue layout and traversal order | 48.8 ms |
-| Zig Wave | Reverse bitset search and forward path reconstruction | **38.4 ms** |
+## Watch or reproduce it
 
-These timings compare the three local implementations. The clip’s hardware is unverified and our harness differs. Its original solver allocates a queue, parents and a path during the run. Our solvers use fixed buffers. The local numbers cannot establish a compiler win over Forge or Rattle.
+Open `index.html` from a local copy. The race starts with all five entries visible. Scrub the timeline, click to pause, or use Space and the arrow keys. Expand **Scores and route** for the 30 moves from cell 5 to cell 93. The animation illustrates the BFS layers at the measured speed ratios.
 
-Zig Wave starts at the exit. Four direction masks let one shift per direction expand the set of reachable cells without crossing walls. The solver saves each layer, then walks forward from the entrance, taking the first neighbor one move closer to the exit. This preserves the FIFO tie break. In the video, the dot moving upward is intentional.
+The [X replay](media/reference.mp4) reconstructs [@zeroxtlt’s clip](https://x.com/zeroxtlt/status/2134586321960153351) with its own on-screen scores and labels, including the upcoming Forge 0.3.0. The maze comes from [bebuu-998’s original race](https://github.com/bebuu-998/rust-vs-rattle-bfs). The original uses dynamic allocation. Our version uses fixed buffers.
 
-## Run it
-
-Use Rust with edition 2024 support, Zig 0.15.2, Python 3.10+ and Make. The recorded build ran on macOS arm64. No Rust crates or Zig packages are required.
+To measure all five, use a disposable native x86-64 Linux machine with AVX2, Docker, Python 3.11+, rustup, Make, curl and tar. The [workflow](.github/workflows/eval.yml) pins the tools and [the runner](eval.py) checks the Forge and Rattle downloads. Run inside a Python virtual environment.
 
 ```sh
-make check
+rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+python3 -m pip install ziglang==0.15.2
+docker pull ubuntu:24.04
 make bench
 ```
 
-`make check` compares every solver with an independent queue traversal for all 9,801 ordered start and exit pairs. It also checks the saved graph against the original input digest and replays both search orders.
+Reload the player to see your run. The scoreboard updates only after all five programs pass. For a local correctness check with Rust and Zig, run `make check ZIG=python-zig`.
 
-`make bench` builds for the host CPU, checks correctness, then runs all lanes for at least three seconds before two warmup rounds. Each of the six lane orders occurs twice in the measured rounds. The same single-threaded Rust timer calls each solver. Every timed iteration clears the output, solves the maze, reconstructs the route and compares all 31 cells. Graph parsing, building the direction masks and rendering are outside the timer. Rust uses optimization level 3. Zig uses ReleaseSafe.
-
-The command replaces [results.js](results.js) with the new raw nanosecond samples, machine and compiler details, path and search traces. Reload the player to see your run. Animation advances one layer at a time at a speed scaled to the batch median. It illustrates the search and does not measure individual cell timestamps.
-
-## Export the races
-
-Install FFmpeg with libx264 and ffprobe, then run the following in a Python virtual environment.
+To export both 12.5-second videos, install FFmpeg with libx264 and ffprobe, then run the following.
 
 ```sh
 python3 -m pip install playwright
@@ -66,4 +56,4 @@ python3 tests/player.py
 make video
 ```
 
-The renderer draws 870 frames per race and verifies both 1920 × 1080 MP4 files at 60 fps. Fonts depend on the rendering host. The source video is not needed.
+[@vincent_koc](https://x.com/vincent_koc)
