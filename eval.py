@@ -28,11 +28,15 @@ NATIVE = {
     "asm": ("asm.o", "asm_fifo"),
     "cpp": ("cpp.o", "cpp_fifo"),
     "cpp_pgo": ("pgo.o", "cpp_fifo"),
+    "asm_simd": ("simd.o", "asm_simd"),
+    "cpp_bits": ("branchless.o", "cpp_branchless"),
+    "zig_vec": ("vec_safe.o", "zig_vector"),
+    "zig_vec_fast": ("vec_fast.o", "zig_vector"),
 }
 LANES = ("rust", "forge", "rattle", *NATIVE)
 ASM = Path("src/fifo_x86_64.S")
 BATCH = 250_000
-ROUNDS = 12
+ROUNDS = len(LANES)
 WARMUPS = 2
 
 
@@ -43,12 +47,7 @@ def race_source(name):
     )
 
 
-def fixture():
-    offsets = {"N": -11, "E": 1, "S": 11, "W": -1}
-    grid = [
-        [u + offsets[c] for c in row]
-        for u, row in enumerate(Path("maze.txt").read_text().split())
-    ]
+def board(grid):
     if len(grid) != 99:
         raise ValueError("expected 99 cells")
     padded = []
@@ -68,12 +67,36 @@ def fixture():
                     routes[v] = routes[u] + [v]
                     queue.append(v)
         paths.extend(routes)
+    return paths, " ".join(map(str, padded))
+
+
+def stress_board():
+    # Two components. Long corridors cross bit 63/64 in both directions.
+    # An open section exercises all four neighbors and shortest-path ties.
+    grid = [[] for _ in range(99)]
+    for u in range(99):
+        row, col = divmod(u, 11)
+        if col < 10:
+            grid[u].append(u + 1)
+            grid[u + 1].append(u)
+        if row < 8 and row != 2 and (row < 2 or col == (10 if row % 2 == 0 else 0)):
+            grid[u].append(u + 11)
+            grid[u + 11].append(u)
+    return board(grid)
+
+
+def fixture():
+    offsets = {"N": -11, "E": 1, "S": 11, "W": -1}
+    grid = [
+        [u + offsets[c] for c in row]
+        for u, row in enumerate(Path("maze.txt").read_text().split())
+    ]
+    paths, encoded = board(grid)
     path = paths[5 * 99 + 93]
     if len(path) != 31:
         raise ValueError("expected the original 30-move route")
-    board = " ".join(map(str, padded))
-    check = f"0 {board}\n"
-    timed = f"{BATCH} {board} 5 93 {len(path)} " + " ".join(map(str, path)) + "\n"
+    check = f"0 {encoded}\n"
+    timed = f"{BATCH} {encoded} 5 93 {len(path)} " + " ".join(map(str, path)) + "\n"
     return paths, check, timed
 
 
@@ -140,8 +163,9 @@ def build_cpp(d):
         "-fPIC",
         "-fno-exceptions",
         "-fno-rtti",
-        "src/fifo.cpp",
     ]
+    run(*flags, "src/branchless.cpp", "-c", "-o", d / "branchless.o")
+    flags.append("src/fifo.cpp")
     run(*flags, "-c", "-o", d / "cpp.o")
     run(*flags, "-fprofile-instr-generate", "src/train.cpp", "-o", d / "train")
 
@@ -176,6 +200,9 @@ def source_digest():
         "src/fifo.rs",
         "src/native_entry.rs",
         "src/fifo_x86_64.S",
+        "src/simd_x86_64.S",
+        "src/branchless.cpp",
+        "src/vector.zig",
         "src/solvers.zig",
         "src/fifo.cpp",
         "src/train.cpp",
@@ -260,31 +287,37 @@ def build(d, cpu):
     if (out / "rattle").is_symlink() or not (out / "rattle").is_file():
         raise ValueError("expected a regular Rattle executable")
     build_cpp(d)
-    for mode, obj in (("ReleaseSafe", "safe.o"), ("ReleaseFast", "fast.o")):
+    for mode, obj, source, cpu_features in (
+        ("ReleaseSafe", "safe.o", "solvers.zig", "baseline"),
+        ("ReleaseFast", "fast.o", "solvers.zig", "baseline"),
+        ("ReleaseSafe", "vec_safe.o", "vector.zig", "baseline+avx2"),
+        ("ReleaseFast", "vec_fast.o", "vector.zig", "baseline+avx2"),
+    ):
         run(
             "python-zig",
             "build-obj",
-            "src/solvers.zig",
+            f"src/{source}",
             "-O",
             mode,
             "-target",
             "x86_64-linux-musl",
-            "-mcpu=baseline",
+            f"-mcpu={cpu_features}",
             "-fPIC",
             "-fcompiler-rt",
             f"-femit-bin={d / obj}",
         )
-    run(
-        "python-zig",
-        "cc",
-        "-target",
-        "x86_64-linux-musl",
-        "-c",
-        "-fPIC",
-        ASM,
-        "-o",
-        d / "asm.o",
-    )
+    for source, obj in ((ASM, "asm.o"), ("src/simd_x86_64.S", "simd.o")):
+        run(
+            "python-zig",
+            "cc",
+            "-target",
+            "x86_64-linux-musl",
+            "-c",
+            "-fPIC",
+            source,
+            "-o",
+            d / obj,
+        )
     binaries = {"rust": d / "rust", "forge": d / "forge-bin", "rattle": out / "rattle"}
     for lane, (obj, symbol) in NATIVE.items():
         run(
@@ -322,9 +355,14 @@ def parse_sample(stdout):
 
 def measure(execute):
     expected, check, timed = fixture()
+    other, encoded = stress_board()
     for name in LANES:
         check_routes(name, execute(name, check), expected)
-        print(f"{name} passed all {len(expected)} routes", flush=True)
+        check_routes(name, execute(name, f"0 {encoded}\n"), other)
+        print(
+            f"{name} passed all {len(expected)} routes on each of two boards",
+            flush=True,
+        )
     samples = {name: [] for name in LANES}
     # Balanced Latin square. Every entry occupies each slot once and
     # immediately follows each other entry once across the measured rounds.

@@ -14,6 +14,7 @@ from eval import (
     measure,
     parse_sample,
     race_source,
+    stress_board,
 )
 
 
@@ -35,6 +36,14 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(len({race_source(n) for n in NATIVE}), 1)
         self.assertIn(b'link_name = "asm_fifo"', race_source("asm"))
 
+    def test_second_board(self):
+        paths, _ = stress_board()
+        self.assertEqual(paths[98], [])
+        self.assertEqual(paths[12], [0, 1, 12])
+        self.assertEqual(paths[63 * 99 + 64], [63, 64])
+        self.assertEqual(len(paths[43 * 99 + 98]), 66)
+        self.assertEqual(paths[98 * 99 + 98], [98])
+
     def test_bad_results(self):
         for stdout in ["7750001 0 123", "7750000 0 1000000000", "7750000 0 0", ""]:
             with self.assertRaises(ValueError):
@@ -47,10 +56,14 @@ class SideBySide(unittest.TestCase):
         order = []
         paths, check, timed = fixture()
         reference = "\n".join(map(json.dumps, paths))
+        other, encoded = stress_board()
+        second = "\n".join(map(json.dumps, other))
 
         def simulate(name, stdin):
             if stdin == check:
                 return reference
+            if stdin == f"0 {encoded}\n":
+                return second
             self.assertEqual(stdin, timed)
             order.append(name)
             return f"7750000 0 {len(order)}"
@@ -72,6 +85,10 @@ class SideBySide(unittest.TestCase):
                 "asm",
                 "cpp",
                 "cpp_pgo",
+                "asm_simd",
+                "cpp_bits",
+                "zig_vec",
+                "zig_vec_fast",
             },
         )
         for lane in LANES:
