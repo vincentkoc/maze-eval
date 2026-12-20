@@ -5,9 +5,7 @@ import unittest
 from pathlib import Path
 
 from bench import publish
-from eval import ROUNDS
-
-LANES = ("rust", "forge", "rattle", "zig", "wave", "asm")
+from eval import LANES, ROUNDS
 
 
 class Race(unittest.TestCase):
@@ -74,10 +72,10 @@ class Race(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish(record)
 
-    def test_assembly_source(self):
-        key = "asm_source_sha256"
-        self.assertRegex(self.run_data["machine"][key], r"^[0-9a-f]{64}$")
-        record = copy.deepcopy(self.run_data)
-        record["machine"][key] = "stale"
-        with self.assertRaises(ValueError):
-            publish(record)
+    def test_stale_sources(self):
+        for key in ("asm_source_sha256", "fifo_source_sha256", "source_sha256"):
+            self.assertRegex(self.run_data["machine"][key], r"^[0-9a-f]{64}$")
+            record = copy.deepcopy(self.run_data)
+            record["machine"][key] = "stale"
+            with self.assertRaises(ValueError):
+                publish(record)

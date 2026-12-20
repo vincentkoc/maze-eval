@@ -15,17 +15,44 @@ function median(values) {
   return (sorted[5] + sorted[6]) / 2e6;
 }
 
-const local = [
-  { name: "Rust", mark: "rust", key: "rust", note: race.machine.rustc.split(" ")[1] },
-  { name: "Forge", mark: "forge", key: "forge", note: race.machine.forge },
-  { name: "Rattle", mark: "rattle", key: "rattle", note: race.machine.rattle.split("-")[0] },
-  { name: "Zig", mark: "zig", key: "zig", note: race.machine.zig },
-  { name: "Zig Wave", mark: "zig", key: "wave", note: race.machine.zig, reverse: true },
-  { name: "ASM", mark: "asm", key: "asm", note: "x86-64" },
+const languages = [
+  { name: "Rust", mark: "rust", builds: ["rust", "forge"] },
+  { name: "Rattle", mark: "rattle", builds: ["rattle"] },
+  { name: "Zig", mark: "zig", builds: ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast"] },
+  { name: "ASM", mark: "asm", builds: ["asm"] },
+  { name: "C++", mark: "cpp", builds: ["cpp", "cpp_pgo"] },
 ];
-for (const lane of local) lane.ms = median(race.samples_ns[lane.key]);
-const slowestMs = Math.max(...local.map(lane => lane.ms));
-for (const lane of local) lane.finish = Math.round(SLOWEST * lane.ms / slowestMs);
+
+function buildLabel(key) {
+  const { rustc, forge, rattle, clang } = race.machine;
+  const compiler = {
+    rust: "rustc " + rustc.split(" ")[1],
+    forge: "Forge " + forge,
+    rattle: rattle.split("-")[0],
+    asm: "x86-64",
+    cpp: "Clang " + clang.match(/version (\d+)/)[1],
+  };
+  if (key === "cpp_pgo") return compiler.cpp + " PGO · FIFO";
+  if (compiler[key]) return compiler[key] + " · FIFO";
+  const mode = key.endsWith("_fast") ? "ReleaseFast" : "ReleaseSafe";
+  const search = key.startsWith("wave") ? "bitset" : key.startsWith("bidir") ? "2-way BFS" : "FIFO";
+  return mode + " · " + search;
+}
+
+function finalists(samples) {
+  const times = Object.fromEntries(Object.entries(samples).map(([key, ns]) => [key, median(ns)]));
+  const lanes = languages.map(({ name, mark, builds }) => {
+    // Compare full medians. An exact tie keeps the first listed build.
+    const key = builds.reduce((a, b) => times[b] < times[a] ? b : a);
+    return { name, mark, key, ms: times[key], note: buildLabel(key),
+             reverse: key.startsWith("wave"), bidir: key.startsWith("bidir") };
+  });
+  lanes.sort((a, b) => b.ms - a.ms);
+  for (const lane of lanes) lane.finish = Math.round(SLOWEST * lane.ms / lanes[0].ms);
+  return lanes;
+}
+
+const local = finalists(race.samples_ns);
 
 function levels(pops) {
   const depth = [];
@@ -37,6 +64,25 @@ function levels(pops) {
 
 const forward = levels(race.trace);
 const backward = levels(race.reverse);
+// Both traces contain complete layers up to the meeting point. Advance
+// the smaller frontier, breaking equal sizes toward the entrance as in Zig.
+function twoWayTrace() {
+  const layers = [forward, backward].map(trace => {
+    const rows = [];
+    for (const entry of trace) (rows[entry.step - 1] ??= []).push(entry);
+    return rows;
+  });
+  const depth = [0, 0];
+  const trace = [forward[0], backward[0]];
+  for (let step = 2; step <= race.path.length; step++) {
+    const side = layers[0][depth[0]].length <= layers[1][depth[1]].length ? 0 : 1;
+    for (const { u, p } of layers[side][++depth[side]]) trace.push({ u, p, step });
+  }
+  const meet = layers[0][depth[0]].find(a => layers[1][depth[1]].some(b => b.u === a.u));
+  return { trace, meet: meet.u };
+}
+
+const twoWay = twoWayTrace();
 const clamp = x => Math.min(1, Math.max(0, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const ink = "#171717", red = "#ff4718", darkRed = "#dc3608";
@@ -99,6 +145,13 @@ function mark(type, x) {
     ctx.fillStyle = ink;
     ctx.fillRect(-14, -9, 9, 4);
     ctx.fillRect(-14, 6, 12, 4);
+  } else if (type === "cpp") {
+    ctx.fill(new Path2D("M0 -24L22 -12V12L0 24L-22 12V-12Z"));
+    text("C", -5, 1, 31, 900, "white", "center", 21);
+    for (const x of [7, 15]) {
+      line([x - 2.5, 0], [x + 2.5, 0], 1.8, "white");
+      line([x, -2.5], [x, 2.5], 1.8, "white");
+    }
   } else if (type === "asm") {
     for (let side = 0; side < 4; side++) {
       for (let pin = -12; pin <= 12; pin += 8) ctx.fillRect(pin - 2, -23, 4, 7);
@@ -116,7 +169,7 @@ function mark(type, x) {
 }
 
 function header(lane) {
-  const widths = { Rust: 89, Forge: 116, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, "Zig Wave": 186, ASM: 98 };
+  const widths = { Rust: 89, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, ASM: 98, "C++": 91 };
   const w = widths[lane.name];
   const icon = lane.mark === "rust" ? 45 : 55;
   const left = -(w + icon + 12) / 2;
@@ -133,8 +186,7 @@ function header(lane) {
     text("upcoming", 107, 43, 12.5, 700, "#ac3513", "center", 63);
   }
   if (lane.key) {
-    text(lane.note + (lane.reverse ? "  ·  u128" : "  ·  FIFO"), 0, 141, 23, 550,
-         lane.reverse ? "#ac3513" : "#216451");
+    text(lane.note, 0, 139, 21, 550, lane.reverse || lane.bidir ? "#ac3513" : "#216451");
     return;
   }
   text(lane.note, 0, 129, 18, 500, lane.mark === "rattle" ? "#706d68" : "#216451",
@@ -163,14 +215,14 @@ function board(lane, frame, highlight) {
   ctx.strokeStyle = ink;
   ctx.lineWidth = 9.4;
   ctx.stroke(walls);
-  const { finish, reverse } = lane;
+  const { finish, reverse, bidir } = lane;
   const start = reverse ? exit : entrance;
-  const target = reverse ? entrance : exit;
-  const trace = reverse ? backward : forward;
-  const progress = clamp(frame / finish) * (race.path.length + 1);
+  const target = bidir ? point(twoWay.meet) : reverse ? entrance : exit;
+  const trace = bidir ? twoWay.trace : reverse ? backward : forward;
+  const progress = clamp(frame / finish) * (race.path.length + (bidir ? 0 : 1));
   const done = frame >= finish;
   const fade = clamp((frame - finish) / 30);
-  circle(...target, 8.5, red, 3);
+  if (!bidir) circle(...target, 8.5, red, 3);
   let count = 0;
   function segment(a, b, step) {
     const t = clamp(progress - step + 1);
@@ -182,12 +234,14 @@ function board(lane, frame, highlight) {
   ctx.globalAlpha = 1 - fade;
   for (const { u, p, step } of trace) {
     if (progress >= step) count++;
-    segment(u === p ? start : point(p), point(u), step);
+    const origin = u === race.path[0] ? entrance : exit;
+    segment(u === p ? origin : point(p), point(u), step);
   }
-  segment(point(reverse ? race.path[0] : race.path.at(-1)), target, race.path.length + 1);
+  if (!bidir) segment(point(reverse ? race.path[0] : race.path.at(-1)), target, race.path.length + 1);
   ctx.globalAlpha = 1;
   circle(...start, 6.5, red);
-  const labelY = lane.key ? 587 : 540;
+  if (bidir) circle(...exit, 6.5, red);
+  const labelY = lane.key ? 582 : 540;
   if (!done) {
     text(`${count} / 99 cells`, -187, labelY, lane.key ? 29 : 20, 500, "#525252", "left");
     return;
@@ -213,6 +267,12 @@ function draw(frame, mode) {
   const lanes = original ? reference : local;
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, 1280, 720);
+  if (!original) {
+    text("SLOWEST", 26, 40, 14, 700, "#666", "left");
+    text("FASTEST", 1254, 40, 14, 700, darkRed, "right");
+    line([112, 40], [1168, 40], 1.4, "#d0d0ce");
+    for (const dy of [-5, 5]) line([1161, 40 + dy], [1168, 40], 1.8, "#888");
+  }
   const pitch = original ? 1240 / 3 : 1254 / lanes.length;
   const best = Math.min(...lanes.map(l => l.ms));
   lanes.forEach((lane, i) => {
@@ -221,16 +281,16 @@ function draw(frame, mode) {
       ctx.font = original ? "20px Georgia, serif" : "15px Georgia, serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#777";
-      ctx.fillText("VS", cx - pitch / 2, original ? 81 : 128);
+      ctx.fillText("VS", cx - pitch / 2, original ? 81 : 124);
     }
     ctx.save();
-    ctx.translate(cx, original ? 0 : 74);
-    if (!original) ctx.scale(0.67, 0.67);
+    ctx.translate(cx, original ? 0 : 60);
+    if (!original) ctx.scale(0.79, 0.79);
     header(lane);
     ctx.restore();
     ctx.save();
-    ctx.translate(cx, original ? 0 : 153);
-    if (!original) ctx.scale(0.50, 0.50);
+    ctx.translate(cx, original ? 0 : 111);
+    if (!original) ctx.scale(0.60, 0.60);
     board(lane, frame, original ? lane.finish !== SLOWEST : lane.ms === best);
     ctx.restore();
   });
@@ -240,10 +300,11 @@ function draw(frame, mode) {
   if (original) {
     text(complete ? summary : replay, 640, 630, 23, 500, "#525252", "center", complete ? 690 : 501);
   } else {
-    const cpu = race.machine.cpu.replace(/ \d+-Core Processor$/, "");
+    const cpu = race.machine.cpu.replace(/ \d+-Core Processor$/, "")
+      .replace("INTEL(R) XEON(R) PLATINUM", "Intel Xeon Platinum");
     text(complete ? "250,000 solves   •   Median of 12 runs   •   Rattle proofs off" : replay,
          640, 565, 23, 550, "#333");
-    text(cpu + "   •   One Linux CPU   •   Five FIFO searches and one bitset search",
+    text(cpu + "   •   One Linux CPU   •   Best median per language   •   12 builds",
          640, 607, 17, 500, "#666");
   }
   text("@vincent_koc", 640, 685, 16, 550, "#747474");
