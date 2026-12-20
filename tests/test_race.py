@@ -1,7 +1,10 @@
+import copy
 import hashlib
 import json
 import unittest
 from pathlib import Path
+
+from bench import publish
 
 
 class Race(unittest.TestCase):
@@ -56,7 +59,14 @@ class Race(unittest.TestCase):
 
     def test_samples(self):
         samples = self.run_data["samples_ns"]
-        self.assertEqual(set(samples), {"rust", "zig", "wave"})
+        self.assertEqual(set(samples), {"rust", "forge", "rattle", "zig", "wave"})
         for times in samples.values():
             self.assertEqual(len(times), 12)
             self.assertTrue(all(type(t) is int and t > 0 for t in times))
+
+    def test_incomplete_race_cannot_replace_the_board(self):
+        for missing in ("forge", "rattle"):
+            record = copy.deepcopy(self.run_data)
+            del record["samples_ns"][missing]
+            with self.assertRaises(ValueError):
+                publish(record)

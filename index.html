@@ -46,15 +46,15 @@
       </svg>maze-eval
     </div>
     <nav aria-label="Race">
-      <button id="reference" aria-pressed="true">Original replay</button>
-      <button id="local" aria-pressed="false">Local race</button>
+      <button id="local" aria-pressed="true">Race</button>
+      <button id="reference" aria-pressed="false">X replay</button>
     </nav>
   </header>
   <section class="player" aria-label="Maze replay">
-    <canvas width="1920" height="1080" aria-label="Animated breadth-first search over three identical mazes"></canvas>
+    <canvas width="1920" height="1080" aria-label="Animated breadth-first search on the 99-cell maze"></canvas>
     <div class="controls">
       <button id="toggle">Play</button>
-      <input type="range" id="time" aria-label="Frame" min="0" max="869" value="0">
+      <input type="range" id="time" aria-label="Frame" min="0" value="0">
       <output id="clock"></output>
       <select aria-label="Playback speed" id="speed">
         <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
@@ -68,6 +68,7 @@
     <p class="score" id="scores"></p>
     <code id="path"></code>
     <p>Cell numbers start at 0 in the top left. The maze is 11 cells wide. Each lane returns the same 30 moves.</p>
+    <a href="https://github.com/vincentkoc/maze-eval">Repository ↗</a> ·
     <a href="https://github.com/bebuu-998/rust-vs-rattle-bfs/blob/7fef319f7d9d82693632bd0fcb27a8f12253281c/race.sh">Original benchmark ↗</a>
   </details>
 </main>
@@ -76,13 +77,14 @@
 <script>
   const el = id => document.getElementById(id);
   let mode, frame = 0, playing = false, last;
+  el("time").max = FRAMES - 1;
   const manual = location.search.includes("render");
   const autoplay = !manual && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   function show(n) {
     frame = Math.max(0, Math.min(FRAMES - 1, n));
     draw(Math.floor(frame), mode);
     el("time").value = Math.floor(frame);
-    el("clock").textContent = (frame / FPS).toFixed(2) + " / 14.50 s";
+    el("clock").textContent = (frame / FPS).toFixed(2) + " / " + (FRAMES / FPS).toFixed(2) + " s";
   }
   function play(on) {
     playing = on;
@@ -97,7 +99,7 @@
     el("local").setAttribute("aria-pressed", !original);
     el("caption").textContent = original
       ? "Reconstruction of @zeroxtlt’s clip. Timings and bounds-check labels are transcribed from the video."
-      : `Measured on ${race.machine.cpu} (${race.machine.arch}). Two FIFO searches race a reverse bitset search. All reconstruct and check the complete path.`;
+      : `One Linux CPU · ${race.machine.cpu}. Rust, Forge, Rattle and Zig use FIFO. Zig Wave searches backward with a bitset.`;
     el("scores").textContent = (original ? reference : local)
       .map(l => l.name + "  " + l.ms.toFixed(original ? 1 : 3) + " ms").join("   ·   ");
     show(0);
@@ -125,7 +127,7 @@
     last = t;
     requestAnimationFrame(tick);
   }
-  selectRace(location.hash === "#local" ? "local" : "reference");
+  selectRace(location.hash === "#reference" ? "reference" : "local");
   if (!manual) requestAnimationFrame(tick);
 </script>
 </html>

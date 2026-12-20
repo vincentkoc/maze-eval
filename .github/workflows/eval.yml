@@ -1,0 +1,33 @@
+name: Native maze eval
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/eval.yml
+      - eval.py
+      - src/*.rs
+      - src/*.zig
+      - maze.txt
+permissions:
+  contents: read
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchains
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
+          python3 -m venv "$RUNNER_TEMP/zig"
+          echo 'ziglang==0.15.2 --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130' > "$RUNNER_TEMP/zig.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig.txt"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          docker pull ubuntu:24.04
+      - name: Check the maze and run four FIFO solvers and Zig Wave on one core
+        run: |
+          python3 -m unittest discover -s tests
+          python3 eval.py

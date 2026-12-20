@@ -80,45 +80,15 @@ fn oracle(g: &Graph, s: u8, t: u8, finish_layer: bool) -> (Vec<[u8; 2]>, Vec<u8>
     (trace, vec![])
 }
 
-extern "C" fn rust_fifo(g: &Graph, _: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
-    let mut parent = [EMPTY; N];
-    let mut queue = [0; N];
-    queue[0] = s;
-    parent[s as usize] = s;
-    let (mut head, mut tail) = (0, 1);
-    while head < tail {
-        let mut u = queue[head];
-        head += 1;
-        if u == t {
-            let mut len = 0;
-            loop {
-                out[len] = u;
-                len += 1;
-                if u == s {
-                    break;
-                }
-                u = parent[u as usize];
-            }
-            out[..len].reverse();
-            return len;
-        }
-        for &v in &g[u as usize] {
-            if v == EMPTY {
-                break;
-            }
-            if parent[v as usize] == EMPTY {
-                parent[v as usize] = u;
-                queue[tail] = v;
-                tail += 1;
-            }
-        }
-    }
-    0
+include!("fifo.rs");
+
+extern "C" fn rust_fifo(g: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
+    solve(g, masks, s, t, out)
 }
 
 const SOLVERS: [(&str, Solver); 3] = [("rust", rust_fifo), ("zig", zig_fifo), ("wave", zig_wave)];
 
-fn solve(f: Solver, graph: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
+fn run_solver(f: Solver, graph: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
     assert!((s as usize) < N && (t as usize) < N);
     // The only foreign calls use fixed-size buffers, valid endpoints and
     // checked adjacency. No pointers survive the call.
@@ -131,7 +101,7 @@ fn verify(g: &Graph, m: &Masks) {
             let (_, expected) = oracle(g, s, t, false);
             for (name, f) in SOLVERS {
                 let mut out = [EMPTY; N];
-                let len = solve(f, g, m, s, t, &mut out);
+                let len = run_solver(f, g, m, s, t, &mut out);
                 assert_eq!(&out[..len], expected, "{name} {s} -> {t}");
             }
         }
@@ -145,7 +115,7 @@ fn batch(solver: Solver, g: &Graph, m: &Masks, path: &[u8]) -> u128 {
     let begin = Instant::now();
     for _ in 0..250_000 {
         out.fill(EMPTY);
-        let n = solve(f, black_box(g), m, START, EXIT, &mut out);
+        let n = run_solver(f, black_box(g), m, START, EXIT, &mut out);
         // A solver must write the entire route, even on a repeated input.
         assert_eq!(black_box(&out[..n]), path);
         total += n;
