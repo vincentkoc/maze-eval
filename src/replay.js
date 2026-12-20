@@ -12,16 +12,21 @@ const reference = [
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
-  return (sorted[5] + sorted[6]) / 2e6;
+  const mid = Math.floor(sorted.length / 2);
+  return (sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2e6;
 }
 
 const languages = [
   { name: "Rust", mark: "rust", builds: ["rust", "forge"] },
   { name: "Rattle", mark: "rattle", builds: ["rattle"] },
-  { name: "Zig", mark: "zig", builds: ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast"] },
-  { name: "ASM", mark: "asm", builds: ["asm"] },
-  { name: "C++", mark: "cpp", builds: ["cpp", "cpp_pgo"] },
+  { name: "Zig", mark: "zig", builds: ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast", "zig_vec", "zig_vec_fast"] },
+  { name: "ASM", mark: "asm", builds: ["asm", "asm_simd"] },
+  { name: "C++", mark: "cpp", builds: ["cpp", "cpp_pgo", "cpp_bits"] },
 ];
+
+const reverseBuilds = new Set(["wave", "wave_fast", "zig_vec", "zig_vec_fast", "asm_simd", "cpp_bits"]);
+const buildCount = Object.keys(race.samples_ns).length;
+const rounds = race.samples_ns.rattle.length;
 
 function buildLabel(key) {
   const { rustc, forge, rattle, clang } = race.machine;
@@ -32,9 +37,12 @@ function buildLabel(key) {
     asm: "x86-64",
     cpp: "Clang " + clang.match(/version (\d+)/)[1],
   };
+  if (key === "asm_simd") return "x86-64 · SIMD";
+  if (key === "cpp_bits") return compiler.cpp + " · branchless";
   if (key === "cpp_pgo") return compiler.cpp + " PGO · FIFO";
   if (compiler[key]) return compiler[key] + " · FIFO";
   const mode = key.endsWith("_fast") ? "ReleaseFast" : "ReleaseSafe";
+  if (key.startsWith("zig_vec")) return mode + " · AVX2";
   const search = key.startsWith("wave") ? "bitset" : key.startsWith("bidir") ? "2-way BFS" : "FIFO";
   return mode + " · " + search;
 }
@@ -45,7 +53,7 @@ function finalists(samples) {
     // Compare full medians. An exact tie keeps the first listed build.
     const key = builds.reduce((a, b) => times[b] < times[a] ? b : a);
     return { name, mark, key, ms: times[key], note: buildLabel(key),
-             reverse: key.startsWith("wave"), bidir: key.startsWith("bidir") };
+             reverse: reverseBuilds.has(key), bidir: key.startsWith("bidir") };
   });
   lanes.sort((a, b) => b.ms - a.ms);
   for (const lane of lanes) lane.finish = Math.round(SLOWEST * lane.ms / lanes[0].ms);
@@ -302,9 +310,9 @@ function draw(frame, mode) {
   } else {
     const cpu = race.machine.cpu.replace(/ \d+-Core Processor$/, "")
       .replace("INTEL(R) XEON(R) PLATINUM", "Intel Xeon Platinum");
-    text(complete ? "250,000 solves   •   Median of 12 runs   •   Rattle proofs off" : replay,
+    text(complete ? "250,000 solves   •   Median of " + rounds + " runs   •   Rattle proofs off" : replay,
          640, 565, 23, 550, "#333");
-    text(cpu + "   •   One Linux CPU   •   Best median per language   •   12 builds",
+    text(cpu + "   •   One Linux CPU   •   Best median per language   •   " + buildCount + " builds",
          640, 607, 17, 500, "#666");
   }
   text("@vincent_koc", 640, 685, 16, 550, "#747474");
