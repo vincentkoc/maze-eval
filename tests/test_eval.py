@@ -31,6 +31,8 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(check.split()[1:], timed.split()[1:397])
         self.assertEqual(timed.split()[397:400], ["5", "93", "31"])
         self.assertEqual(len({race_source(n) for n in ("rust", "forge", "rattle")}), 1)
+        self.assertEqual(len({race_source(n) for n in ("zig", "wave", "asm")}), 1)
+        self.assertIn(b'link_name = "asm_fifo"', race_source("asm"))
 
     def test_bad_results(self):
         for stdout in ["7750001 0 123", "7750000 0 1000000000", "7750000 0 0", ""]:
@@ -54,10 +56,9 @@ class SideBySide(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             times = measure(simulate)
-        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig", "wave"})
+        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig", "wave", "asm"})
         for lane in LANES:
             self.assertEqual(len(times[lane]), ROUNDS)
             self.assertGreater(min(times[lane]), WARMUPS * len(LANES))
             positions = [(i - 1) % len(LANES) for i in times[lane]]
-            self.assertEqual(sum(positions), ROUNDS * 2)
-            self.assertEqual(set(positions), set(range(len(LANES))))
+            self.assertCountEqual(positions, list(range(len(LANES))) * 2)

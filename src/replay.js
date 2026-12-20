@@ -21,6 +21,7 @@ const local = [
   { name: "Rattle", mark: "rattle", key: "rattle", note: race.machine.rattle.split("-")[0] },
   { name: "Zig", mark: "zig", key: "zig", note: race.machine.zig },
   { name: "Zig Wave", mark: "zig", key: "wave", note: race.machine.zig, reverse: true },
+  { name: "ASM", mark: "asm", key: "asm", note: "x86-64" },
 ];
 for (const lane of local) lane.ms = median(race.samples_ns[lane.key]);
 const slowestMs = Math.max(...local.map(lane => lane.ms));
@@ -98,6 +99,12 @@ function mark(type, x) {
     ctx.fillStyle = ink;
     ctx.fillRect(-14, -9, 9, 4);
     ctx.fillRect(-14, 6, 12, 4);
+  } else if (type === "asm") {
+    for (let side = 0; side < 4; side++) {
+      for (let pin = -12; pin <= 12; pin += 8) ctx.fillRect(pin - 2, -23, 4, 7);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.fill(new Path2D("M-18 -18H18V18H-18Z M-12 -12H12V12H-12Z M-8 -8H8V8H-8Z"), "evenodd");
   } else if (type === "forge") {
     ctx.fill(new Path2D("M-14 -22H25L28 -19V-9H-14ZM-28 -7H28V6H17V10H23V13H25V22H-18V10H-12V6L-28 1Z"));
   } else if (type === "rattle") {
@@ -109,7 +116,7 @@ function mark(type, x) {
 }
 
 function header(lane) {
-  const widths = { Rust: 89, Forge: 116, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, "Zig Wave": 186 };
+  const widths = { Rust: 89, Forge: 116, "Forge 0.3.0": 228, Rattle: 112, Zig: 64, "Zig Wave": 186, ASM: 98 };
   const w = widths[lane.name];
   const icon = lane.mark === "rust" ? 45 : 55;
   const left = -(w + icon + 12) / 2;
@@ -126,7 +133,7 @@ function header(lane) {
     text("upcoming", 107, 43, 12.5, 700, "#ac3513", "center", 63);
   }
   if (lane.key) {
-    text(lane.note + (lane.reverse ? "  ·  u128" : "  ·  FIFO"), 0, 141, 21, 550,
+    text(lane.note + (lane.reverse ? "  ·  u128" : "  ·  FIFO"), 0, 141, 23, 550,
          lane.reverse ? "#ac3513" : "#216451");
     return;
   }
@@ -180,9 +187,9 @@ function board(lane, frame, highlight) {
   segment(point(reverse ? race.path[0] : race.path.at(-1)), target, race.path.length + 1);
   ctx.globalAlpha = 1;
   circle(...start, 6.5, red);
-  const labelY = lane.key ? 571 : 540;
+  const labelY = lane.key ? 587 : 540;
   if (!done) {
-    text(`${count} / 99 cells`, -187, labelY, lane.key ? 25 : 20, 500, "#525252", "left");
+    text(`${count} / 99 cells`, -187, labelY, lane.key ? 29 : 20, 500, "#525252", "left");
     return;
   }
   ctx.globalAlpha = fade;
@@ -195,9 +202,9 @@ function board(lane, frame, highlight) {
   line([x - 4, y], [x - 1, y + 3], 2.2, "white");
   line([x - 1, y + 3], [x + 4.5, y - 4], 2.2, "white");
   ctx.globalAlpha = clamp((frame - finish) / 15);
-  text(`${race.path.length - 1} moves`, -187, labelY, lane.key ? 25 : 20, 600, ink, "left", lane.key ? 115 : 91);
+  text(`${race.path.length - 1} moves`, -187, labelY, lane.key ? 29 : 20, 600, ink, "left", lane.key ? 132 : 91);
   const score = lane.ms.toFixed(1);
-  text(score + " ms", 187, labelY + 1, lane.key ? 37 : 30, 800, highlight ? darkRed : ink, "right", (score.length * 17 + 29) * (lane.key ? 1.28 : 1));
+  text(score + " ms", 187, labelY + 1, lane.key ? 45 : 30, 800, highlight ? darkRed : ink, "right", (score.length * 17 + 29) * (lane.key ? 1.6 : 1));
   ctx.globalAlpha = 1;
 }
 
@@ -206,7 +213,7 @@ function draw(frame, mode) {
   const lanes = original ? reference : local;
   ctx.fillStyle = "white";
   ctx.fillRect(0, 0, 1280, 720);
-  const pitch = original ? 1240 / 3 : 250;
+  const pitch = original ? 1240 / 3 : 1254 / lanes.length;
   const best = Math.min(...lanes.map(l => l.ms));
   lanes.forEach((lane, i) => {
     const cx = 640 + (i - (lanes.length - 1) / 2) * pitch;
@@ -214,16 +221,16 @@ function draw(frame, mode) {
       ctx.font = original ? "20px Georgia, serif" : "15px Georgia, serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#777";
-      ctx.fillText("VS", cx - pitch / 2, original ? 81 : 107);
+      ctx.fillText("VS", cx - pitch / 2, original ? 81 : 128);
     }
     ctx.save();
-    ctx.translate(cx, original ? 0 : 45);
-    if (!original) ctx.scale(0.76, 0.76);
+    ctx.translate(cx, original ? 0 : 74);
+    if (!original) ctx.scale(0.67, 0.67);
     header(lane);
     ctx.restore();
     ctx.save();
-    ctx.translate(cx, original ? 0 : 120);
-    if (!original) ctx.scale(0.605, 0.605);
+    ctx.translate(cx, original ? 0 : 153);
+    if (!original) ctx.scale(0.50, 0.50);
     board(lane, frame, original ? lane.finish !== SLOWEST : lane.ms === best);
     ctx.restore();
   });
@@ -236,7 +243,7 @@ function draw(frame, mode) {
     const cpu = race.machine.cpu.replace(/ \d+-Core Processor$/, "");
     text(complete ? "250,000 solves   •   Median of 12 runs   •   Rattle proofs off" : replay,
          640, 565, 23, 550, "#333");
-    text(cpu + "   •   One Linux CPU   •   Four FIFO searches and one bitset search",
+    text(cpu + "   •   One Linux CPU   •   Five FIFO searches and one bitset search",
          640, 607, 17, 500, "#666");
   }
   text("@vincent_koc", 640, 685, 16, 550, "#747474");

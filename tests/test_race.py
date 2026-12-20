@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from bench import publish
+from eval import LANES, ROUNDS
 
 
 class Race(unittest.TestCase):
@@ -59,14 +60,22 @@ class Race(unittest.TestCase):
 
     def test_samples(self):
         samples = self.run_data["samples_ns"]
-        self.assertEqual(set(samples), {"rust", "forge", "rattle", "zig", "wave"})
+        self.assertEqual(set(samples), set(LANES))
         for times in samples.values():
-            self.assertEqual(len(times), 12)
+            self.assertEqual(len(times), ROUNDS)
             self.assertTrue(all(type(t) is int and t > 0 for t in times))
 
     def test_incomplete_race_cannot_replace_the_board(self):
-        for missing in ("forge", "rattle"):
+        for missing in LANES:
             record = copy.deepcopy(self.run_data)
             del record["samples_ns"][missing]
             with self.assertRaises(ValueError):
                 publish(record)
+
+    def test_assembly_source(self):
+        key = "asm_source_sha256"
+        self.assertRegex(self.run_data["machine"][key], r"^[0-9a-f]{64}$")
+        record = copy.deepcopy(self.run_data)
+        record["machine"][key] = "stale"
+        with self.assertRaises(ValueError):
+            publish(record)

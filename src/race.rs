@@ -1,5 +1,4 @@
-// eval.py appends the FIFO implementation before handing the complete
-// source to the compilers. All four programs use this input and timer.
+// eval.py appends either the shared FIFO or the native solver bridge.
 use std::hint::black_box;
 use std::io::{self, Read};
 use std::time::Instant;
