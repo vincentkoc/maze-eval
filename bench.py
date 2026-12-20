@@ -25,13 +25,14 @@ def cpu_model():
 
 
 def publish(record):
-    from eval import ASM, BATCH, LANES, ROUNDS, WARMUPS, race_source
+    from eval import ASM, BATCH, LANES, ROUNDS, WARMUPS, race_source, source_digest
 
     samples = record["samples_ns"]
     if (
         set(samples) != set(LANES)
         or record["solves_per_batch"] != BATCH
         or record["warmups"] != WARMUPS
+        or record["machine"].get("source_sha256") != source_digest()
         or record["machine"].get("asm_source_sha256")
         != hashlib.sha256(ASM.read_bytes()).hexdigest()
         or record["machine"]["fifo_source_sha256"]

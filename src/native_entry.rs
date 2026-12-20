@@ -1,8 +1,10 @@
-// Select the native solver at link time. All three share a C ABI.
+// Select one native solver at link time. Every implementation shares this ABI.
 unsafe extern "C" {
     #[cfg_attr(asm_fifo, link_name = "asm_fifo")]
-    #[cfg_attr(wave, link_name = "zig_wave")]
-    #[cfg_attr(not(any(wave, asm_fifo)), link_name = "zig_fifo")]
+    #[cfg_attr(cpp_fifo, link_name = "cpp_fifo")]
+    #[cfg_attr(zig_bidir, link_name = "zig_bidir")]
+    #[cfg_attr(zig_wave, link_name = "zig_wave")]
+    #[cfg_attr(zig_fifo, link_name = "zig_fifo")]
     fn native_solve(g: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize;
 }
 

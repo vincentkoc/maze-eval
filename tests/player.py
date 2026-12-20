@@ -34,26 +34,55 @@ class Player(unittest.TestCase):
             self.assertEqual(page.evaluate("mode"), "reference")
             page.locator("#local").click()
             self.assertEqual(page.evaluate("mode"), "local")
-            self.assertEqual(
-                page.evaluate("local.map(l => l.key)"),
-                ["rust", "forge", "rattle", "zig", "wave", "asm"],
-            )
+            groups = {
+                "Rust": ["rust", "forge"],
+                "Zig": ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast"],
+                "Rattle": ["rattle"],
+                "C++": ["cpp", "cpp_pgo"],
+                "ASM": ["asm"],
+            }
             samples = page.evaluate("race.samples_ns")
             medians = {key: statistics.median(ns) / 1e6 for key, ns in samples.items()}
-            for key, ms, finish in page.evaluate(
-                "local.map(l => [l.key, l.ms, l.finish])"
-            ):
+            winners = {
+                name: min(keys, key=medians.get) for name, keys in groups.items()
+            }
+            slowest = max(medians[key] for key in winners.values())
+            actual = page.evaluate("local.map(l => [l.name, l.key, l.ms, l.finish])")
+            self.assertCountEqual([row[0] for row in actual], groups)
+            self.assertEqual(
+                [row[2] for row in actual],
+                sorted((medians[k] for k in winners.values()), reverse=True),
+            )
+            for name, key, ms, finish in actual:
+                self.assertEqual(key, winners[name])
                 self.assertEqual(ms, medians[key])
-                self.assertAlmostEqual(
-                    finish, 504 * ms / max(medians.values()), delta=0.5
+                self.assertAlmostEqual(finish, 504 * ms / slowest, delta=0.5)
+
+            # A different winner must change both the animation and lane order.
+            for key in ("zig", "wave_fast", "bidir", "forge", "cpp_pgo"):
+                result = page.evaluate(
+                    """key => {
+                    const samples = {...race.samples_ns, [key]: Array(12).fill(10000000)};
+                    const lane = finalists(samples).at(-1);
+                    board(lane, lane.finish / 2, false);
+                    board(lane, lane.finish, true);
+                    return [lane.key, lane.reverse, lane.bidir];
+                }""",
+                    key,
                 )
+                self.assertEqual(
+                    result, [key, key.startswith("wave"), key.startswith("bidir")]
+                )
+            self.assertEqual(page.evaluate("twoWay.meet"), 52)
+            self.assertEqual(page.evaluate("twoWay.trace.length"), 54)
             self.assertEqual(page.evaluate("FRAMES/FPS"), 12.5)
             self.assertEqual(page.locator("#time").input_value(), "0")
             self.assertEqual(page.evaluate("backward.slice(-2).map(x => x.u)"), [5, 27])
             page.locator("summary").click()
-            self.assertIn("Zig Wave", page.locator("#scores").inner_text())
-            self.assertIn("ASM", page.locator("#scores").inner_text())
-            self.assertIn("x86-64 assembly", page.locator("#caption").inner_text())
+            scores = page.locator("#scores").inner_text()
+            for name in groups:
+                self.assertIn(name, scores)
+            self.assertIn("Slowest on the left", page.locator("#caption").inner_text())
             self.assertEqual(len(page.locator("#path").inner_text().split(" → ")), 31)
             page.set_viewport_size({"width": 375, "height": 800})
             self.assertTrue(page.evaluate("document.body.scrollWidth <= innerWidth"))

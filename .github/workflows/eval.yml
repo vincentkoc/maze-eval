@@ -9,12 +9,13 @@ on:
       - src/*.rs
       - src/*.zig
       - src/*.S
+      - src/*.cpp
       - maze.txt
 permissions:
   contents: read
 jobs:
   race:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -22,13 +23,17 @@ jobs:
           persist-credentials: false
       - name: Prepare pinned toolchains
         run: |
+          if ! command -v llvm-profdata-18 || ! test -f "$(clang++-18 --print-file-name=libclang_rt.profile-x86_64.a)"; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+          fi
           rustup toolchain install 1.100.1 --profile minimal --target x86_64-unknown-linux-musl
           python3 -m venv "$RUNNER_TEMP/zig"
           echo 'ziglang==0.15.2 --hash=sha256:806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130' > "$RUNNER_TEMP/zig.txt"
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig.txt"
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
           docker pull ubuntu:24.04
-      - name: Check the maze and run five FIFO solvers and Zig Wave on one core
+      - name: Validate and measure all twelve builds on one CPU
         run: |
           python3 -m unittest discover -s tests
           python3 eval.py

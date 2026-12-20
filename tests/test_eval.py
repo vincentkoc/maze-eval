@@ -6,6 +6,7 @@ from pathlib import Path
 
 from eval import (
     LANES,
+    NATIVE,
     ROUNDS,
     WARMUPS,
     check_routes,
@@ -31,7 +32,7 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(check.split()[1:], timed.split()[1:397])
         self.assertEqual(timed.split()[397:400], ["5", "93", "31"])
         self.assertEqual(len({race_source(n) for n in ("rust", "forge", "rattle")}), 1)
-        self.assertEqual(len({race_source(n) for n in ("zig", "wave", "asm")}), 1)
+        self.assertEqual(len({race_source(n) for n in NATIVE}), 1)
         self.assertIn(b'link_name = "asm_fifo"', race_source("asm"))
 
     def test_bad_results(self):
@@ -56,9 +57,31 @@ class SideBySide(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             times = measure(simulate)
-        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig", "wave", "asm"})
+        self.assertEqual(
+            set(times),
+            {
+                "rust",
+                "forge",
+                "rattle",
+                "zig",
+                "wave",
+                "bidir",
+                "zig_fast",
+                "wave_fast",
+                "bidir_fast",
+                "asm",
+                "cpp",
+                "cpp_pgo",
+            },
+        )
         for lane in LANES:
             self.assertEqual(len(times[lane]), ROUNDS)
             self.assertGreater(min(times[lane]), WARMUPS * len(LANES))
             positions = [(i - 1) % len(LANES) for i in times[lane]]
-            self.assertCountEqual(positions, list(range(len(LANES))) * 2)
+            self.assertCountEqual(positions, range(len(LANES)))
+        pairs = [
+            (order[i - 1], order[i])
+            for i in range(WARMUPS * len(LANES), len(order))
+            if i % len(LANES)
+        ]
+        self.assertCountEqual(pairs, [(a, b) for a in LANES for b in LANES if a != b])

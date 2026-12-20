@@ -3,6 +3,7 @@
 import base64
 import json
 import subprocess
+import tempfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -50,7 +51,8 @@ def encode(page, mode):
                     }""",
                     [frame, mode],
                 )
-                encoder.stdin.write(base64.b64decode(data, validate=True))
+                png = base64.b64decode(data, validate=True)
+                encoder.stdin.write(png)
         if encoder.returncode:
             raise RuntimeError(f"ffmpeg failed ({encoder.returncode})")
         meta = subprocess.check_output(
@@ -76,6 +78,31 @@ def encode(page, mode):
             "nb_read_frames": str(frames),
         }:
             raise ValueError(stream)
+        if mode == "local":
+            # Use the same canvas and timed frames for every published format.
+            with tempfile.TemporaryDirectory(dir=target.parent) as work:
+                preview = Path(work) / "replay.gif"
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-i",
+                        str(temp),
+                        "-filter_complex",
+                        (
+                            "fps=14,scale=1216:-2:flags=lanczos,split[a][b];"
+                            "[a]palettegen=max_colors=112[p];"
+                            "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
+                        ),
+                        "-loop",
+                        "0",
+                        str(preview),
+                    ],
+                    check=True,
+                )
+                preview.replace(target.with_name("replay.gif"))
+                target.with_name("results.png").write_bytes(png)
         temp.replace(target)
         print(f"{target} · {frames} frames · {fps} fps", flush=True)
     finally:
