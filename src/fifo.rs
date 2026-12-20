@@ -1,4 +1,4 @@
-fn fifo(g: &Graph, s: u8, t: u8, out: &mut Path) -> usize {
+fn solve(g: &Graph, _: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
     let mut parent = [EMPTY; N];
     let mut queue = [0; N];
     queue[0] = s;

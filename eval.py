@@ -15,14 +15,14 @@ FORGE = "0.2.3"
 RATTLE = "3237c14-1"
 TOOLCHAIN = "1.100.1"
 TARGET = "x86_64-unknown-linux-musl"
-LANES = ("rust", "forge", "rattle", "zig")
+LANES = ("rust", "forge", "rattle", "zig", "wave")
 BATCH = 250_000
 ROUNDS = 12
 WARMUPS = 2
 
 
 def race_source(name):
-    kernel = "zig_entry" if name == "zig" else "fifo"
+    kernel = "zig_entry" if name in ("zig", "wave") else "fifo"
     return (
         Path("src/race.rs").read_bytes() + b"\n" + Path(f"src/{kernel}.rs").read_bytes()
     )
@@ -205,12 +205,15 @@ def build(d, cpu):
         "-fcompiler-rt",
         f"-femit-bin={d}/solvers.o",
     )
-    run(*rustc, zig_src, "-C", f"link-arg={d}/solvers.o", "-o", d / "zig")
+    for lane in ("zig", "wave"):
+        cfg = ["--cfg", "wave"] if lane == "wave" else []
+        run(*rustc, zig_src, *cfg, "-C", f"link-arg={d}/solvers.o", "-o", d / lane)
     return {
         "rust": d / "rust",
         "forge": d / "forge-bin",
         "rattle": out / "rattle",
         "zig": d / "zig",
+        "wave": d / "wave",
     }
 
 
@@ -239,10 +242,13 @@ def measure(execute):
         check_routes(name, execute(name, check), expected)
         print(f"{name} passed all {len(expected)} routes", flush=True)
     samples = {name: [] for name in LANES}
-    # Rotate the four lanes to put each in every position three times.
+    # Each rotation is paired with its reverse. All five entries get
+    # the same mean start position, even with twelve measured batches.
     for step in range(-WARMUPS, ROUNDS):
-        shift = step % len(LANES)
+        shift = (step // 2) % len(LANES)
         order = LANES[shift:] + LANES[:shift]
+        if step % 2:
+            order = order[::-1]
         for name in order:
             ns = parse_sample(execute(name, timed))
             if step >= 0:

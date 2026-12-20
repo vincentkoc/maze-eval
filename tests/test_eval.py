@@ -54,9 +54,10 @@ class SideBySide(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             times = measure(simulate)
-        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig"})
+        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig", "wave"})
         for lane in LANES:
             self.assertEqual(len(times[lane]), ROUNDS)
-            self.assertGreater(min(times[lane]), WARMUPS * 4)
-            for pos in range(4):
-                self.assertEqual(order[WARMUPS * 4 + pos :: 4].count(lane), 3)
+            self.assertGreater(min(times[lane]), WARMUPS * len(LANES))
+            positions = [(i - 1) % len(LANES) for i in times[lane]]
+            self.assertEqual(sum(positions), ROUNDS * 2)
+            self.assertEqual(set(positions), set(range(len(LANES))))

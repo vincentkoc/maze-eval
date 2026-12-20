@@ -1,12 +1,13 @@
-// Same Rust timer as the other lanes. Only the FIFO kernel crosses the ABI.
-// zig_fifo shares its signature with zig_wave and ignores the direction masks.
+// Select one Zig solver at link time. Both share the same Rust timer,
+// graph, output buffer and ABI as the other contestants.
 unsafe extern "C" {
-    fn zig_fifo(g: &Graph, masks: &[[u64; 2]; 4], s: u8, t: u8, out: &mut Path) -> usize;
+    #[cfg_attr(wave, link_name = "zig_wave")]
+    #[cfg_attr(not(wave), link_name = "zig_fifo")]
+    fn zig_solve(g: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize;
 }
 
-fn fifo(g: &Graph, s: u8, t: u8, out: &mut Path) -> usize {
-    static UNUSED: [[u64; 2]; 4] = [[0; 2]; 4];
+fn solve(g: &Graph, masks: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
     // The input parser checks endpoints and neighbors. Both buffers are
     // fixed-sized and the solver retains no pointers across calls.
-    unsafe { zig_fifo(g, &UNUSED, s, t, out) }
+    unsafe { zig_solve(g, masks, s, t, out) }
 }
