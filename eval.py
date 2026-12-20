@@ -15,14 +15,15 @@ FORGE = "0.2.3"
 RATTLE = "3237c14-1"
 TOOLCHAIN = "1.100.1"
 TARGET = "x86_64-unknown-linux-musl"
-LANES = ("rust", "forge", "rattle", "zig", "wave")
+LANES = ("rust", "forge", "rattle", "zig", "wave", "asm")
+ASM = Path("src/fifo_x86_64.S")
 BATCH = 250_000
 ROUNDS = 12
 WARMUPS = 2
 
 
 def race_source(name):
-    kernel = "zig_entry" if name in ("zig", "wave") else "fifo"
+    kernel = "native_entry" if name in ("zig", "wave", "asm") else "fifo"
     return (
         Path("src/race.rs").read_bytes() + b"\n" + Path(f"src/{kernel}.rs").read_bytes()
     )
@@ -120,8 +121,8 @@ def sandbox(cpu, mounts, *args, stdin=""):
 def build(d, cpu):
     src = d / "race.rt"
     src.write_bytes(race_source("rust"))
-    zig_src = d / "zig.rs"
-    zig_src.write_bytes(race_source("zig"))
+    native_src = d / "native.rs"
+    native_src.write_bytes(race_source("zig"))
     forge = d / "forge"
     forge.mkdir()
     fetch(
@@ -205,15 +206,30 @@ def build(d, cpu):
         "-fcompiler-rt",
         f"-femit-bin={d}/solvers.o",
     )
-    for lane in ("zig", "wave"):
-        cfg = ["--cfg", "wave"] if lane == "wave" else []
-        run(*rustc, zig_src, *cfg, "-C", f"link-arg={d}/solvers.o", "-o", d / lane)
+    run(
+        "python-zig",
+        "cc",
+        "-target",
+        "x86_64-linux-musl",
+        "-c",
+        "-fPIC",
+        ASM,
+        "-o",
+        d / "asm.o",
+    )
+    for lane, obj, cfg in (
+        ("zig", "solvers.o", []),
+        ("wave", "solvers.o", ["--cfg", "wave"]),
+        ("asm", "asm.o", ["--cfg", "asm_fifo"]),
+    ):
+        run(*rustc, native_src, *cfg, "-C", f"link-arg={d / obj}", "-o", d / lane)
     return {
         "rust": d / "rust",
         "forge": d / "forge-bin",
         "rattle": out / "rattle",
         "zig": d / "zig",
         "wave": d / "wave",
+        "asm": d / "asm",
     }
 
 
@@ -242,8 +258,7 @@ def measure(execute):
         check_routes(name, execute(name, check), expected)
         print(f"{name} passed all {len(expected)} routes", flush=True)
     samples = {name: [] for name in LANES}
-    # Each rotation is paired with its reverse. All five entries get
-    # the same mean start position, even with twelve measured batches.
+    # Pair each rotation with its reverse. Every solver runs twice in each slot.
     for step in range(-WARMUPS, ROUNDS):
         shift = (step // 2) % len(LANES)
         order = LANES[shift:] + LANES[:shift]
@@ -274,6 +289,7 @@ def main():
         "rattle": RATTLE,
         "rattle_proofs": False,
         "zig": output("python-zig", "version"),
+        "asm_source_sha256": hashlib.sha256(ASM.read_bytes()).hexdigest(),
         "fifo_source_sha256": hashlib.sha256(race_source("rust")).hexdigest(),
     }
     if details["zig"] != "0.15.2":
