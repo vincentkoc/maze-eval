@@ -99,7 +99,7 @@
     el("local").setAttribute("aria-pressed", !original);
     el("caption").textContent = original
       ? "Reconstruction of @zeroxtlt’s clip. Timings and bounds-check labels are transcribed from the video."
-      : `One Linux CPU · ${race.machine.cpu}. Rust, Forge, Rattle and Zig use FIFO. Zig Wave searches backward with a bitset.`;
+      : `One Linux CPU · ${race.machine.cpu}. Rust, Forge, Rattle, Zig and x86-64 assembly use FIFO. Zig Wave searches backward with a bitset.`;
     el("scores").textContent = (original ? reference : local)
       .map(l => l.name + "  " + l.ms.toFixed(original ? 1 : 3) + " ms").join("   ·   ");
     show(0);
