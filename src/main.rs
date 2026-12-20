@@ -161,11 +161,27 @@ fn main() {
     let (trace, path) = oracle(&g, START, EXIT, false);
     let (reverse, _) = oracle(&g, EXIT, START, true);
     assert_eq!((trace.len(), path.len()), (98, 31));
-    verify(&g, &m);
-    if std::env::args().nth(1).as_deref() == Some("--check") {
-        return;
+    let mut args = std::env::args().skip(1);
+    let mode = args.next();
+    // The cross-compiler runner checks all pairs once before it interleaves
+    // individual timed batches with the three independently compiled programs.
+    if mode.as_deref() != Some("--sample") {
+        verify(&g, &m);
+        if mode.as_deref() == Some("--check") {
+            return;
+        }
+        assert!(mode.is_none(), "expected --check or --sample <solver>");
     }
     println!("{{\"trace\":{trace:?},\"reverse\":{reverse:?},\"path\":{path:?}}}");
+    if let Some(name) = args.next() {
+        let (_, solver) = SOLVERS
+            .into_iter()
+            .find(|(key, _)| *key == name)
+            .expect("unknown solver");
+        println!("{name} {}", batch(solver, &g, &m, &path));
+        return;
+    }
+    assert!(mode.is_none(), "--sample requires a solver");
 
     // On a cold host the clock can ramp through several batches. Condition
     // every lane together for a fixed minimum before the two warmup rounds.
