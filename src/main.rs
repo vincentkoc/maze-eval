@@ -80,40 +80,10 @@ fn oracle(g: &Graph, s: u8, t: u8, finish_layer: bool) -> (Vec<[u8; 2]>, Vec<u8>
     (trace, vec![])
 }
 
+include!("fifo.rs");
+
 extern "C" fn rust_fifo(g: &Graph, _: &Masks, s: u8, t: u8, out: &mut Path) -> usize {
-    let mut parent = [EMPTY; N];
-    let mut queue = [0; N];
-    queue[0] = s;
-    parent[s as usize] = s;
-    let (mut head, mut tail) = (0, 1);
-    while head < tail {
-        let mut u = queue[head];
-        head += 1;
-        if u == t {
-            let mut len = 0;
-            loop {
-                out[len] = u;
-                len += 1;
-                if u == s {
-                    break;
-                }
-                u = parent[u as usize];
-            }
-            out[..len].reverse();
-            return len;
-        }
-        for &v in &g[u as usize] {
-            if v == EMPTY {
-                break;
-            }
-            if parent[v as usize] == EMPTY {
-                parent[v as usize] = u;
-                queue[tail] = v;
-                tail += 1;
-            }
-        }
-    }
-    0
+    fifo(g, s, t, out)
 }
 
 const SOLVERS: [(&str, Solver); 3] = [("rust", rust_fifo), ("zig", zig_fifo), ("wave", zig_wave)];
@@ -161,27 +131,11 @@ fn main() {
     let (trace, path) = oracle(&g, START, EXIT, false);
     let (reverse, _) = oracle(&g, EXIT, START, true);
     assert_eq!((trace.len(), path.len()), (98, 31));
-    let mut args = std::env::args().skip(1);
-    let mode = args.next();
-    // The cross-compiler runner checks all pairs once before it interleaves
-    // individual timed batches with the three independently compiled programs.
-    if mode.as_deref() != Some("--sample") {
-        verify(&g, &m);
-        if mode.as_deref() == Some("--check") {
-            return;
-        }
-        assert!(mode.is_none(), "expected --check or --sample <solver>");
-    }
-    println!("{{\"trace\":{trace:?},\"reverse\":{reverse:?},\"path\":{path:?}}}");
-    if let Some(name) = args.next() {
-        let (_, solver) = SOLVERS
-            .into_iter()
-            .find(|(key, _)| *key == name)
-            .expect("unknown solver");
-        println!("{name} {}", batch(solver, &g, &m, &path));
+    verify(&g, &m);
+    if std::env::args().nth(1).as_deref() == Some("--check") {
         return;
     }
-    assert!(mode.is_none(), "--sample requires a solver");
+    println!("{{\"trace\":{trace:?},\"reverse\":{reverse:?},\"path\":{path:?}}}");
 
     // On a cold host the clock can ramp through several batches. Condition
     // every lane together for a fixed minimum before the two warmup rounds.

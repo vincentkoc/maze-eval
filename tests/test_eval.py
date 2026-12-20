@@ -1,37 +1,62 @@
+import contextlib
+import io
 import json
 import unittest
 from pathlib import Path
 
-from eval import parse_compiler
+from eval import (
+    LANES,
+    ROUNDS,
+    WARMUPS,
+    check_routes,
+    fixture,
+    measure,
+    parse_sample,
+    race_source,
+)
 
 
-class OriginalOutput(unittest.TestCase):
-    def setUp(self):
-        self.expected = json.loads(
+class SideBySide(unittest.TestCase):
+    def test_input(self):
+        paths, check, timed = fixture()
+        saved = json.loads(
             Path("results.js")
             .read_text()
             .removeprefix("const race = ")
             .strip()
             .removesuffix(";")
         )
-        self.rows = [f"{u} {p}" for u, p in self.expected["trace"]]
-        self.rows += [
-            "path " + json.dumps(self.expected["path"]),
-            "7750000 0 123456789",
-        ]
+        self.assertEqual(len(paths), 9801)
+        self.assertEqual(paths[5 * 99 + 93], saved["path"])
+        self.assertEqual(check.split()[1:], timed.split()[1:397])
+        self.assertEqual(timed.split()[397:400], ["5", "93", "31"])
+        self.assertEqual(len({race_source(n) for n in ("rust", "forge", "rattle")}), 1)
 
-    def test_measurement(self):
-        self.assertEqual(parse_compiler("\n".join(self.rows), self.expected), 123456789)
+    def test_bad_results(self):
+        for stdout in ["7750001 0 123", "7750000 0 1000000000", "7750000 0 0", ""]:
+            with self.assertRaises(ValueError):
+                parse_sample(stdout)
+        for trace in ["", "[5, 93]"]:
+            with self.assertRaises(ValueError):
+                check_routes("rust", trace, [[5, 6]])
 
-    def test_rejects_divergence(self):
-        for pos, wrong in [
-            (1, "6 6"),
-            (-2, "path [5, 93]"),
-            (-1, "7750001 0 123"),
-            (-1, "7750000 0 1000000000"),
-        ]:
-            with self.subTest(value=wrong):
-                rows = self.rows.copy()
-                rows[pos] = wrong
-                with self.assertRaises(ValueError):
-                    parse_compiler("\n".join(rows), self.expected)
+    def test_rotation_and_warmups(self):
+        order = []
+        paths, check, timed = fixture()
+        reference = "\n".join(map(json.dumps, paths))
+
+        def simulate(name, stdin):
+            if stdin == check:
+                return reference
+            self.assertEqual(stdin, timed)
+            order.append(name)
+            return f"7750000 0 {len(order)}"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            times = measure(simulate)
+        self.assertEqual(set(times), {"rust", "forge", "rattle", "zig"})
+        for lane in LANES:
+            self.assertEqual(len(times[lane]), ROUNDS)
+            self.assertGreater(min(times[lane]), WARMUPS * 4)
+            for pos in range(4):
+                self.assertEqual(order[WARMUPS * 4 + pos :: 4].count(lane), 3)

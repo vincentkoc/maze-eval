@@ -11,15 +11,55 @@ from pathlib import Path
 
 from bench import cpu_model, output
 
-SOURCE_REF = "7fef319f7d9d82693632bd0fcb27a8f12253281c"
-SOURCE_DIGEST = "9145076f7a8d98137e8a554e821a25d9154a850b2292728da104ae4caae7ea94"
 FORGE = "0.2.3"
 RATTLE = "3237c14-1"
 TOOLCHAIN = "1.100.1"
 TARGET = "x86_64-unknown-linux-musl"
-COMPILERS = ("rustc", "forge", "rattle")
-FIXED = ("rust", "zig", "wave")
-LANES = COMPILERS + FIXED
+LANES = ("rust", "forge", "rattle", "zig")
+BATCH = 250_000
+ROUNDS = 12
+WARMUPS = 2
+
+
+def race_source(name):
+    kernel = "zig_entry" if name == "zig" else "fifo"
+    return (
+        Path("src/race.rs").read_bytes() + b"\n" + Path(f"src/{kernel}.rs").read_bytes()
+    )
+
+
+def fixture():
+    offsets = {"N": -11, "E": 1, "S": 11, "W": -1}
+    grid = [
+        [u + offsets[c] for c in row]
+        for u, row in enumerate(Path("maze.txt").read_text().split())
+    ]
+    if len(grid) != 99:
+        raise ValueError("expected 99 cells")
+    padded = []
+    for u, row in enumerate(grid):
+        if len(row) > 4 or any(v < 0 or v >= 99 or u not in grid[v] for v in row):
+            raise ValueError(f"invalid adjacency at cell {u}")
+        padded.extend(row + [255] * (4 - len(row)))
+    # Independent BFS with the input's neighbor order. Build all paths once.
+    paths = []
+    for start in range(99):
+        routes = [[] for _ in grid]
+        routes[start] = [start]
+        queue = [start]
+        for u in queue:
+            for v in grid[u]:
+                if not routes[v]:
+                    routes[v] = routes[u] + [v]
+                    queue.append(v)
+        paths.extend(routes)
+    path = paths[5 * 99 + 93]
+    if len(path) != 31:
+        raise ValueError("expected the original 30-move route")
+    board = " ".join(map(str, padded))
+    check = f"0 {board}\n"
+    timed = f"{BATCH} {board} 5 93 {len(path)} " + " ".join(map(str, path)) + "\n"
+    return paths, check, timed
 
 
 def run(*args, **kwargs):
@@ -50,22 +90,6 @@ def fetch(url, file, digest):
     verify_digest(file, digest)
 
 
-def extract(script):
-    # Read the pinned upstream fixture as data. Never run its shell commands.
-    source = (
-        script.split("<<'RATTLE_SOURCE'\n", 1)[1].split("\nRATTLE_SOURCE\n", 1)[0]
-        + "\n"
-    )
-    graph = script.split("<<'MAZE'\n", 1)[1].split("\nMAZE\n", 1)[0] + "\n"
-    offsets = {"N": -11, "E": 1, "S": 11, "W": -1}
-    rows = ["99 5 93 250000"]
-    for cell, dirs in enumerate(Path("maze.txt").read_text().split()):
-        rows.append(" ".join(map(str, [len(dirs), *(cell + offsets[d] for d in dirs)])))
-    if graph != "\n".join(rows) + "\n":
-        raise ValueError("maze or neighbor order differs from the source")
-    return source, graph
-
-
 def sandbox(cpu, mounts, *args, stdin=""):
     cmd = [
         "docker",
@@ -94,15 +118,10 @@ def sandbox(cpu, mounts, *args, stdin=""):
 
 
 def build(d, cpu):
-    script = d / "race.sh"
-    fetch(
-        f"https://raw.githubusercontent.com/bebuu-998/rust-vs-rattle-bfs/{SOURCE_REF}/race.sh",
-        script,
-        SOURCE_DIGEST,
-    )
-    source, graph = extract(script.read_text())
     src = d / "race.rt"
-    src.write_text(source)
+    src.write_bytes(race_source("rust"))
+    zig_src = d / "zig.rs"
+    zig_src.write_bytes(race_source("zig"))
     forge = d / "forge"
     forge.mkdir()
     fetch(
@@ -122,7 +141,7 @@ def build(d, cpu):
         "-C",
         "opt-level=3",
     ]
-    run(*rustc, src, "-o", d / "rustc")
+    run(*rustc, src, "-o", d / "rust")
     # Selecting the plugin directly avoids any silent Cargo fallback to LLVM.
     run(
         *rustc,
@@ -181,76 +200,53 @@ def build(d, cpu):
         "ReleaseSafe",
         "-target",
         "x86_64-linux-musl",
-        "-mcpu=native",
+        "-mcpu=baseline",
         "-fno-compiler-rt",
         f"-femit-bin={d}/solvers.o",
     )
-    run(
-        *rustc,
-        "--edition=2024",
-        "-C",
-        "target-cpu=native",
-        "src/main.rs",
-        "-C",
-        f"link-arg={d}/solvers.o",
-        "-o",
-        d / "fixed",
-    )
-    return graph
-
-
-def parse_compiler(stdout, expected):
-    rows = stdout.strip().splitlines()
-    trace = [list(map(int, line.split())) for line in rows[:-2]]
-    path = json.loads(rows[-2].removeprefix("path "))
-    total, seconds, nanos = map(int, rows[-1].split())
-    if trace != expected["trace"] or path != expected["path"] or total != 7_750_000:
-        raise ValueError("solver disagrees on traversal, route or aggregate length")
-    if seconds < 0 or not 0 <= nanos < 10**9:
-        raise ValueError("invalid elapsed time")
-    return seconds * 10**9 + nanos
-
-
-def measure(d, cpu, graph):
-    expected = json.loads(
-        Path("results.js")
-        .read_text()
-        .removeprefix("const race = ")
-        .strip()
-        .removesuffix(";")
-    )
-    binaries = {
-        "rustc": d / "rustc",
+    run(*rustc, zig_src, "-C", f"link-arg={d}/solvers.o", "-o", d / "zig")
+    return {
+        "rust": d / "rust",
         "forge": d / "forge-bin",
-        "rattle": d / "out/rattle",
+        "rattle": out / "rattle",
+        "zig": d / "zig",
     }
-    fixed = [f"{d}/fixed:/race:ro", f"{Path('maze.txt').resolve()}:/maze.txt:ro"]
-    sandbox(cpu, fixed, "/race", "--check")
+
+
+def check_routes(name, stdout, expected):
+    lines = stdout.splitlines()
+    if len(lines) != len(expected):
+        raise ValueError(f"{name} returned {len(lines)} routes")
+    for i, (line, route) in enumerate(zip(lines, expected)):
+        if json.loads(line) != route:
+            raise ValueError(
+                f"{name} returned the wrong route for {i // 99} -> {i % 99}"
+            )
+
+
+def parse_sample(stdout):
+    total, seconds, nanos = map(int, stdout.split())
+    ns = seconds * 10**9 + nanos
+    if total != BATCH * 31 or seconds < 0 or not 0 <= nanos < 10**9 or ns <= 0:
+        raise ValueError("invalid route total or elapsed time")
+    return ns
+
+
+def measure(execute):
+    expected, check, timed = fixture()
+    for name in LANES:
+        check_routes(name, execute(name, check), expected)
+        print(f"{name} passed all {len(expected)} routes", flush=True)
     samples = {name: [] for name in LANES}
-    # Two warmups, then each solver occupies every position twice.
-    for step in range(-2, 12):
+    # Rotate the four lanes to put each in every position three times.
+    for step in range(-WARMUPS, ROUNDS):
         shift = step % len(LANES)
         order = LANES[shift:] + LANES[:shift]
         for name in order:
-            if name in COMPILERS:
-                stdout = sandbox(
-                    cpu, [f"{binaries[name]}:/race:ro"], "/race", stdin=graph
-                )
-                ns = parse_compiler(stdout, expected)
-            else:
-                trace, row = sandbox(cpu, fixed, "/race", "--sample", name).splitlines()
-                observed, ns = row.split()
-                ns = int(ns)
-                data = json.loads(trace)
-                if observed != name or any(
-                    data[k] != expected[k] for k in ("path", "trace", "reverse")
-                ):
-                    raise ValueError(f"{name} traversal mismatch")
-            if ns <= 0:
-                raise ValueError(f"{name} returned an invalid timing")
+            ns = parse_sample(execute(name, timed))
             if step >= 0:
                 samples[name].append(ns)
-        print(f"Round {step + 3}/14 passed", flush=True)
+        print(f"Round {step + WARMUPS + 1}/{ROUNDS + WARMUPS} passed", flush=True)
     return samples
 
 
@@ -271,20 +267,32 @@ def main():
         "rattle": RATTLE,
         "rattle_proofs": False,
         "zig": output("python-zig", "version"),
-        "source": SOURCE_REF,
+        "fifo_source_sha256": hashlib.sha256(race_source("rust")).hexdigest(),
     }
     if details["zig"] != "0.15.2":
         raise ValueError("expected Zig 0.15.2")
     print(details, flush=True)
     with tempfile.TemporaryDirectory() as work:
         d = Path(work)
-        graph = build(d, cpu)
-        samples = measure(d, cpu, graph)
+        binaries = build(d, cpu)
+
+        def execute(name, stdin):
+            return sandbox(cpu, [f"{binaries[name]}:/race:ro"], "/race", stdin=stdin)
+
+        samples = measure(execute)
     for name, values in samples.items():
         print(f"{name} median {statistics.median(values) / 1e6:.3f} ms")
     print(
         "MAZE_RESULT="
-        + json.dumps({"machine": details, "samples_ns": samples}, separators=(",", ":"))
+        + json.dumps(
+            {
+                "machine": details,
+                "solves_per_batch": BATCH,
+                "warmups": WARMUPS,
+                "samples_ns": samples,
+            },
+            separators=(",", ":"),
+        )
     )
 
 

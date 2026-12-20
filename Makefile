@@ -14,7 +14,7 @@ build/solvers.o: src/solvers.zig
 	mkdir -p build
 	$(ZIG) build-obj $< -O ReleaseSafe -mcpu=native -fno-compiler-rt -femit-bin=$@
 
-build/race: src/main.rs build/solvers.o
+build/race: src/main.rs src/fifo.rs build/solvers.o
 	$(RUSTC) --edition=2024 -C opt-level=3 -C target-cpu=native $< -C link-arg=build/solvers.o -o $@
 
 video:

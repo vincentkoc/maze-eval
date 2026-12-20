@@ -6,14 +6,13 @@ on:
     paths:
       - .github/workflows/eval.yml
       - eval.py
-      - src/main.rs
-      - src/solvers.zig
+      - src/**
       - maze.txt
 permissions:
   contents: read
 jobs:
   race:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -27,7 +26,7 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig.txt"
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
           docker pull ubuntu:24.04
-      - name: Check the maze and run all six lanes on one core
+      - name: Check the maze and run all four FIFO lanes on one core
         run: |
           python3 -m unittest discover -s tests
           python3 eval.py
