@@ -201,7 +201,8 @@ def build(d, cpu):
         "-target",
         "x86_64-linux-musl",
         "-mcpu=baseline",
-        "-fno-compiler-rt",
+        "-fPIC",
+        "-fcompiler-rt",
         f"-femit-bin={d}/solvers.o",
     )
     run(*rustc, zig_src, "-C", f"link-arg={d}/solvers.o", "-o", d / "zig")
