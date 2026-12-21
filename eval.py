@@ -33,7 +33,7 @@ NATIVE = {
     "zig_vec": ("vec_safe.o", "zig_vector"),
     "zig_vec_fast": ("vec_fast.o", "zig_vector"),
 }
-LANES = ("rust", "forge", "rattle", *NATIVE)
+LANES = ("rust", "rust_unchecked", "forge", "rattle", "rattle_checked", *NATIVE)
 ASM = Path("src/fifo_x86_64.S")
 BATCH = 250_000
 ROUNDS = len(LANES)
@@ -42,6 +42,8 @@ WARMUPS = 2
 
 def race_source(name):
     kernel = "native_entry" if name in NATIVE else "fifo"
+    if name == "rust_unchecked":
+        kernel = "fifo_unchecked"
     return (
         Path("src/race.rs").read_bytes() + b"\n" + Path(f"src/{kernel}.rs").read_bytes()
     )
@@ -198,6 +200,7 @@ def source_digest():
         "eval.py",
         "src/race.rs",
         "src/fifo.rs",
+        "src/fifo_unchecked.rs",
         "src/native_entry.rs",
         "src/fifo_x86_64.S",
         "src/simd_x86_64.S",
@@ -235,14 +238,22 @@ def build(d, cpu):
         "-C",
         "opt-level=3",
     ]
-    run(*rustc, src, "-o", d / "rust")
+    unchecked = d / "unchecked.rs"
+    unchecked.write_bytes(race_source("rust_unchecked"))
+    binaries = {
+        "rust": d / "rust",
+        "rust_unchecked": d / "rust_unchecked",
+        "forge": d / "forge-bin",
+    }
+    run(*rustc, src, "-o", binaries["rust"])
+    run(*rustc, unchecked, "-o", binaries["rust_unchecked"])
     # Selecting the plugin directly avoids any silent Cargo fallback to LLVM.
     run(
         *rustc,
         f"-Zcodegen-backend={plugin}",
         src,
         "-o",
-        d / "forge-bin",
+        binaries["forge"],
         env={**os.environ, "RUSTC_BOOTSTRAP": "1", "FORGE_NO_LLVM_FALLBACK": "1"},
     )
 
@@ -268,24 +279,28 @@ def build(d, cpu):
     crates = "core,os,access,heap,global,alloc,std"
     out = d / "out"
     out.mkdir()
-    sandbox(
-        cpu,
-        [f"{d}/rattle:/rattle:ro", f"{src}:/main.rt:ro", f"{out}:/out:rw"],
-        "/rattle/bin/rattle",
-        "build",
-        "--unproved",
-        "-O3",
-        "--crate-name",
-        "race",
-        "--output",
-        "/out/rattle",
-        "--library-crates",
-        crates,
-        *(f"{c}=/rattle/lib/{c}.rti" for c in crates.split(",")),
-        "race=/main.rt,core,std",
-    )
-    if (out / "rattle").is_symlink() or not (out / "rattle").is_file():
-        raise ValueError("expected a regular Rattle executable")
+    # Rattle selects the dialect by filename. Feed both identical source
+    # bytes and leave proofs off in both, changing only indexing semantics.
+    for name, ext in (("rattle", "rt"), ("rattle_checked", "rs")):
+        sandbox(
+            cpu,
+            [f"{d}/rattle:/rattle:ro", f"{src}:/main.{ext}:ro", f"{out}:/out:rw"],
+            "/rattle/bin/rattle",
+            "build",
+            "--unproved",
+            "-O3",
+            "--crate-name",
+            "race",
+            "--output",
+            f"/out/{name}",
+            "--library-crates",
+            crates,
+            *(f"{c}=/rattle/lib/{c}.rti" for c in crates.split(",")),
+            f"race=/main.{ext},core,std",
+        )
+        if (out / name).is_symlink() or not (out / name).is_file():
+            raise ValueError("expected a regular Rattle executable")
+        binaries[name] = out / name
     build_cpp(d)
     for mode, obj, source, cpu_features in (
         ("ReleaseSafe", "safe.o", "solvers.zig", "baseline"),
@@ -318,7 +333,6 @@ def build(d, cpu):
             "-o",
             d / obj,
         )
-    binaries = {"rust": d / "rust", "forge": d / "forge-bin", "rattle": out / "rattle"}
     for lane, (obj, symbol) in NATIVE.items():
         run(
             *rustc,

@@ -1,6 +1,9 @@
 import contextlib
 import io
+import itertools
 import json
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +12,7 @@ from eval import (
     NATIVE,
     ROUNDS,
     WARMUPS,
+    board,
     check_routes,
     fixture,
     measure,
@@ -32,7 +36,13 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(paths[5 * 99 + 93], saved["path"])
         self.assertEqual(check.split()[1:], timed.split()[1:397])
         self.assertEqual(timed.split()[397:400], ["5", "93", "31"])
-        self.assertEqual(len({race_source(n) for n in ("rust", "forge", "rattle")}), 1)
+        shared = ("rust", "forge", "rattle", "rattle_checked")
+        self.assertEqual(len({race_source(n) for n in shared}), 1)
+        self.assertTrue(
+            race_source("rust_unchecked").startswith(Path("src/race.rs").read_bytes())
+        )
+        self.assertIn(b"get_unchecked", race_source("rust_unchecked"))
+        self.assertNotIn(b"get_unchecked", race_source("rust"))
         self.assertEqual(len({race_source(n) for n in NATIVE}), 1)
         self.assertIn(b'link_name = "asm_fifo"', race_source("asm"))
 
@@ -43,6 +53,28 @@ class SideBySide(unittest.TestCase):
         self.assertEqual(paths[63 * 99 + 64], [63, 64])
         self.assertEqual(len(paths[43 * 99 + 98]), 66)
         self.assertEqual(paths[98 * 99 + 98], [98])
+
+    def test_unchecked_fifo_at_capacity(self):
+        # A single corridor spanning the board fills both the queue and path.
+        snake = [11 * r + (10 - c if r % 2 else c) for r in range(9) for c in range(11)]
+        grid = [[] for _ in snake]
+        for u, v in itertools.pairwise(snake):
+            grid[u].append(v)
+            grid[v].append(u)
+        paths, encoded = board(grid)
+        self.assertEqual(paths[98], snake)
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "unchecked.rs"
+            source.write_bytes(race_source("rust_unchecked"))
+            binary = source.with_suffix("")
+            subprocess.run(
+                ["rustc", "-C", "debug-assertions=yes", source, "-o", binary],
+                check=True,
+            )
+            routes = subprocess.check_output(
+                [binary], input=f"0 {encoded}\n", text=True, timeout=30
+            )
+        check_routes("rust_unchecked", routes, paths)
 
     def test_bad_results(self):
         for stdout in ["7750001 0 123", "7750000 0 1000000000", "7750000 0 0", ""]:
@@ -74,8 +106,10 @@ class SideBySide(unittest.TestCase):
             set(times),
             {
                 "rust",
+                "rust_unchecked",
                 "forge",
                 "rattle",
+                "rattle_checked",
                 "zig",
                 "wave",
                 "bidir",

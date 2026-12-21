@@ -35,7 +35,7 @@ class Player(unittest.TestCase):
             page.locator("#local").click()
             self.assertEqual(page.evaluate("mode"), "local")
             groups = {
-                "Rust": ["rust", "forge"],
+                "Rust": ["rust", "rust_unchecked", "forge"],
                 "Zig": [
                     "zig",
                     "wave",
@@ -46,7 +46,7 @@ class Player(unittest.TestCase):
                     "zig_vec",
                     "zig_vec_fast",
                 ],
-                "Rattle": ["rattle"],
+                "Rattle": ["rattle", "rattle_checked"],
                 "C++": ["cpp", "cpp_pgo", "cpp_bits"],
                 "ASM": ["asm", "asm_simd"],
             }
@@ -54,7 +54,7 @@ class Player(unittest.TestCase):
             self.assertCountEqual(
                 samples, [k for keys in groups.values() for k in keys]
             )
-            self.assertEqual(page.evaluate("[buildCount, rounds]"), [16, 16])
+            self.assertEqual(page.evaluate("[buildCount, rounds]"), [18, 18])
             medians = {key: statistics.median(ns) / 1e6 for key, ns in samples.items()}
             winners = {
                 name: min(keys, key=medians.get) for name, keys in groups.items()
@@ -70,6 +70,16 @@ class Player(unittest.TestCase):
                 self.assertEqual(key, winners[name])
                 self.assertEqual(ms, medians[key])
                 self.assertAlmostEqual(finish, 504 * ms / slowest, delta=0.5)
+
+            for key, label in {
+                "rust": "checked",
+                "rust_unchecked": "unchecked",
+                "forge": "checked",
+                "rattle": "unchecked",
+                "rattle_checked": "checked",
+            }.items():
+                note = page.evaluate("key => buildLabel(key)", key)
+                self.assertEqual(note.split(" · ")[-1], label)
 
             # A different winner must change both the animation and lane order.
             backward = {
@@ -103,6 +113,15 @@ class Player(unittest.TestCase):
             scores = page.locator("#scores").inner_text()
             for name in groups:
                 self.assertIn(name, scores)
+            self.assertTrue(page.locator("#indexing").is_visible())
+            for key in ["rust", "rust_unchecked", "rattle_checked", "rattle"]:
+                value = page.locator(f"#indexing #{key}").inner_text()
+                self.assertAlmostEqual(
+                    float(value.removesuffix(" ms")), medians[key], delta=0.00051
+                )
+            page.locator("#reference").click()
+            self.assertTrue(page.locator("#indexing").is_hidden())
+            page.locator("#local").click()
             self.assertIn("Slowest on the left", page.locator("#caption").inner_text())
             self.assertEqual(len(page.locator("#path").inner_text().split(" → ")), 31)
             page.set_viewport_size({"width": 375, "height": 800})
