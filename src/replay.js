@@ -17,8 +17,8 @@ function median(values) {
 }
 
 const languages = [
-  { name: "Rust", mark: "rust", builds: ["rust", "forge"] },
-  { name: "Rattle", mark: "rattle", builds: ["rattle"] },
+  { name: "Rust", mark: "rust", builds: ["rust", "rust_unchecked", "forge"] },
+  { name: "Rattle", mark: "rattle", builds: ["rattle", "rattle_checked"] },
   { name: "Zig", mark: "zig", builds: ["zig", "wave", "bidir", "zig_fast", "wave_fast", "bidir_fast", "zig_vec", "zig_vec_fast"] },
   { name: "ASM", mark: "asm", builds: ["asm", "asm_simd"] },
   { name: "C++", mark: "cpp", builds: ["cpp", "cpp_pgo", "cpp_bits"] },
@@ -37,6 +37,10 @@ function buildLabel(key) {
     asm: "x86-64",
     cpp: "Clang " + clang.match(/version (\d+)/)[1],
   };
+  if (key === "rust_unchecked") return compiler.rust + " · unchecked";
+  if (key === "rust" || key === "forge") return compiler[key] + " · checked";
+  if (key === "rattle") return compiler.rattle + " · unchecked";
+  if (key === "rattle_checked") return compiler.rattle + " · checked";
   if (key === "asm_simd") return "x86-64 · SIMD";
   if (key === "cpp_bits") return compiler.cpp + " · branchless";
   if (key === "cpp_pgo") return compiler.cpp + " PGO · FIFO";

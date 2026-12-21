@@ -29,6 +29,10 @@
   summary { font-weight:600; cursor:pointer }
   code { display:block; margin:10px 0; overflow-wrap:anywhere }
   .score { margin-bottom:10px }
+  table { border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:14px }
+  caption { text-align:left; font-weight:600; padding:8px 0 4px }
+  th,td { text-align:right; padding:4px 12px; border-bottom:1px solid #dcdcd8 }
+  th:first-child { text-align:left; padding-left:0 }
   @media(max-width:680px) {
     main { padding:0 8px 20px } header { margin:14px 2px; gap:4px }
     .brand { font-size:20px; gap:4px } nav { font-size:13px }
@@ -66,6 +70,17 @@
   <details>
     <summary>Scores and route</summary>
     <p class="score" id="scores"></p>
+    <div id="indexing">
+      <table>
+        <caption>FIFO median per 250,000 solves</caption>
+        <thead><tr><th>Compiler</th><th>Checked</th><th>Unchecked</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">rustc</th><td id="rust"></td><td id="rust_unchecked"></td></tr>
+          <tr><th scope="row">Rattle</th><td id="rattle_checked"></td><td id="rattle"></td></tr>
+        </tbody>
+      </table>
+      <p>Checked and unchecked refer to array indexing in the solver. Rattle also changes overflow behavior between dialects. Both ran with proofs off.</p>
+    </div>
     <code id="path"></code>
     <p>Cell numbers start at 0 in the top left. The maze is 11 cells wide. Each lane returns the same 30 moves.</p>
     <a href="https://github.com/vincentkoc/maze-eval">Repository ↗</a> ·
@@ -100,10 +115,14 @@
     el("caption").textContent = original
       ? "Reconstruction of @zeroxtlt’s clip. Timings and bounds-check labels are transcribed from the video."
       : `One Linux CPU · ${race.machine.cpu}. Best of ${buildCount} builds across five languages. Slowest on the left, fastest on the right.`;
+    el("indexing").hidden = original;
     el("scores").textContent = (original ? reference : local)
       .map(l => l.name + (original ? "" : " (" + l.note + ")") + "  " + l.ms.toFixed(original ? 1 : 3) + " ms").join("   ·   ");
     show(0);
     play(autoplay);
+  }
+  for (const cell of document.querySelectorAll("#indexing td")) {
+    cell.textContent = median(race.samples_ns[cell.id]).toFixed(3) + " ms";
   }
   el("path").textContent = race.path.join(" → ");
   el("local").onclick = () => selectRace("local");
